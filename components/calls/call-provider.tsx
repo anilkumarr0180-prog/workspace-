@@ -64,6 +64,23 @@ export function useCall(): CallContextValue {
   return ctx;
 }
 
+function getMediaErrorMessage(err: unknown, callType: CallType): string {
+  const name = err instanceof Error ? err.name : '';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return callType === 'video'
+      ? 'No camera or microphone found'
+      : 'No microphone found';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return callType === 'video'
+      ? 'Camera or microphone is already in use by another app'
+      : 'Microphone is already in use by another app';
+  }
+  return callType === 'video'
+    ? 'Camera/microphone permission denied'
+    : 'Microphone permission denied';
+}
+
 function getIceServers(): RTCIceServer[] {
   const servers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -106,6 +123,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const ringtoneIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const callStateRef = useRef<CallUIState>('idle');
   const activeCallRef = useRef<ActiveCallInfo | null>(null);
+  const endCallRef = useRef<(reason?: CallEndReason) => Promise<void>>(async () => {});
 
   useEffect(() => {
     callStateRef.current = callState;
@@ -189,6 +207,23 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   // Broadcast a system call-log message into the conversation channel so chat updates immediately
   const broadcastSystemMessage = useCallback((conversationId: string, msg?: Message) => {
     if (!msg) return;
+    const topic = `realtime:conversation-${conversationId}`;
+    const existing = supabaseRef.current
+      .getChannels()
+      .find((ch: RealtimeChannel) => ch.topic === topic);
+
+    if (existing) {
+      // Reuse the active chat channel without tearing it down
+      if (existing.state === 'joined') {
+        existing.send({
+          type: 'broadcast',
+          event: 'new_message',
+          payload: msg,
+        });
+      }
+      return;
+    }
+
     const convChannel = supabaseRef.current.channel(`conversation-${conversationId}`);
     convChannel.subscribe((status: string) => {
       if (status === 'SUBSCRIBED') {
@@ -201,6 +236,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           .finally(() => {
             supabaseRef.current.removeChannel(convChannel);
           });
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        supabaseRef.current.removeChannel(convChannel);
       }
     });
   }, []);
@@ -244,6 +281,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           );
         } else if (pc.connectionState === 'failed') {
           toast.error('Call connection lost');
+          if (activeCallRef.current?.callId === callId) {
+            void endCallRef.current('network_error');
+          }
         }
       };
 
@@ -264,54 +304,73 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         config: { broadcast: { self: false } },
       });
 
-      channel.on('broadcast', { event: 'call_ready' }, async () => {
+      channel.on('broadcast', { event: 'call_ready' }, async ({ payload }: { payload?: { callId?: string } }) => {
         if (!isCaller || !localStreamRef.current) return;
-        const pc = peerConnRef.current || createPeerConnection(callId, localStreamRef.current);
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        channel.send({
-          type: 'broadcast',
-          event: 'webrtc_offer',
-          payload: { callId, sdp: offer },
-        });
+        if (payload?.callId && payload.callId !== callId) return;
+        try {
+          const pc = peerConnRef.current || createPeerConnection(callId, localStreamRef.current);
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          channel.send({
+            type: 'broadcast',
+            event: 'webrtc_offer',
+            payload: { callId, sdp: offer },
+          });
+        } catch {
+          toast.error('Failed to negotiate call connection');
+          void endCallRef.current('network_error');
+        }
       });
 
-      channel.on('broadcast', { event: 'webrtc_offer' }, async ({ payload }: { payload: { sdp?: RTCSessionDescriptionInit } }) => {
+      channel.on('broadcast', { event: 'webrtc_offer' }, async ({ payload }: { payload: { callId?: string; sdp?: RTCSessionDescriptionInit } }) => {
         if (isCaller || !payload?.sdp || !localStreamRef.current) return;
-        const pc = peerConnRef.current || createPeerConnection(callId, localStreamRef.current);
-        await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-        for (const cand of pendingIceRef.current) {
-          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        if (payload.callId && payload.callId !== callId) return;
+        try {
+          const pc = peerConnRef.current || createPeerConnection(callId, localStreamRef.current);
+          await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+          for (const cand of pendingIceRef.current) {
+            await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          }
+          pendingIceRef.current = [];
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          channel.send({
+            type: 'broadcast',
+            event: 'webrtc_answer',
+            payload: { callId, sdp: answer },
+          });
+        } catch {
+          toast.error('Failed to establish call connection');
+          void endCallRef.current('network_error');
         }
-        pendingIceRef.current = [];
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        channel.send({
-          type: 'broadcast',
-          event: 'webrtc_answer',
-          payload: { callId, sdp: answer },
-        });
       });
 
-      channel.on('broadcast', { event: 'webrtc_answer' }, async ({ payload }: { payload: { sdp?: RTCSessionDescriptionInit } }) => {
+      channel.on('broadcast', { event: 'webrtc_answer' }, async ({ payload }: { payload: { callId?: string; sdp?: RTCSessionDescriptionInit } }) => {
         if (!isCaller || !payload?.sdp || !peerConnRef.current) return;
-        await peerConnRef.current.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-        for (const cand of pendingIceRef.current) {
-          await peerConnRef.current.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        if (payload.callId && payload.callId !== callId) return;
+        try {
+          await peerConnRef.current.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+          for (const cand of pendingIceRef.current) {
+            await peerConnRef.current.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          }
+          pendingIceRef.current = [];
+          if (ringTimeoutRef.current) {
+            clearTimeout(ringTimeoutRef.current);
+            ringTimeoutRef.current = null;
+          }
+          setCallState('active');
+          setActiveCall((prev) =>
+            prev ? { ...prev, answeredAt: prev.answeredAt || new Date().toISOString() } : prev
+          );
+        } catch {
+          toast.error('Failed to complete call connection');
+          void endCallRef.current('network_error');
         }
-        pendingIceRef.current = [];
-        if (ringTimeoutRef.current) {
-          clearTimeout(ringTimeoutRef.current);
-          ringTimeoutRef.current = null;
-        }
-        setCallState('active');
-        setActiveCall((prev) =>
-          prev ? { ...prev, answeredAt: prev.answeredAt || new Date().toISOString() } : prev
-        );
       });
 
-      channel.on('broadcast', { event: 'webrtc_ice' }, async ({ payload }: { payload: { candidate?: RTCIceCandidateInit } }) => {
+      channel.on('broadcast', { event: 'webrtc_ice' }, async ({ payload }: { payload: { callId?: string; candidate?: RTCIceCandidateInit } }) => {
         if (!payload?.candidate) return;
+        if (payload.callId && payload.callId !== callId) return;
         const pc = peerConnRef.current;
         if (pc && pc.remoteDescription) {
           await pc.addIceCandidate(new RTCIceCandidate(payload.candidate)).catch(() => {});
@@ -320,12 +379,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         }
       });
 
-      channel.on('broadcast', { event: 'media_state' }, ({ payload }: { payload: { isMuted?: boolean; isCameraOff?: boolean } }) => {
+      channel.on('broadcast', { event: 'media_state' }, ({ payload }: { payload: { callId?: string; isMuted?: boolean; isCameraOff?: boolean } }) => {
+        if (payload?.callId && payload.callId !== callId) return;
         if (typeof payload?.isMuted === 'boolean') setIsPeerMuted(payload.isMuted);
         if (typeof payload?.isCameraOff === 'boolean') setIsPeerCameraOff(payload.isCameraOff);
       });
 
-      channel.on('broadcast', { event: 'call_ended' }, ({ payload }: { payload: { reason?: CallEndReason } }) => {
+      channel.on('broadcast', { event: 'call_ended' }, ({ payload }: { payload: { callId?: string; reason?: CallEndReason } }) => {
+        if (payload?.callId && payload.callId !== callId) return;
         if (payload?.reason === 'declined') {
           toast.info('Call was declined');
         } else if (payload?.reason === 'missed') {
@@ -336,9 +397,25 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
       roomChannelRef.current = channel;
 
-      await new Promise<void>((resolve) => {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const timeoutId = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          reject(new Error('Signaling connection timed out'));
+        }, 10_000);
+
         channel.subscribe((status: string) => {
-          if (status === 'SUBSCRIBED') resolve();
+          if (settled) return;
+          if (status === 'SUBSCRIBED') {
+            settled = true;
+            clearTimeout(timeoutId);
+            resolve();
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            settled = true;
+            clearTimeout(timeoutId);
+            reject(new Error('Signaling channel failed to connect'));
+          }
         });
       });
 
@@ -391,6 +468,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       setIsPeerCameraOff(session.callType === 'audio');
       setCallState('incoming_ringing');
       startRingtone();
+
+      if (ringTimeoutRef.current) {
+        clearTimeout(ringTimeoutRef.current);
+      }
+      ringTimeoutRef.current = setTimeout(() => {
+        if (callStateRef.current === 'incoming_ringing' && activeCallRef.current?.callId === session.id) {
+          cleanupCallResources();
+        }
+      }, 40_000);
     });
 
     channel.on('broadcast', { event: 'call_cancelled' }, ({ payload }: { payload: { callId?: string } }) => {
@@ -488,6 +574,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     [cleanupCallResources, broadcastSystemMessage]
   );
 
+  useEffect(() => {
+    endCallRef.current = endCall;
+  }, [endCall]);
+
   // Initiate a call
   const startCall = useCallback(
     async (conversationId: string, callType: CallType) => {
@@ -502,12 +592,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           audio: true,
           video: callType === 'video',
         });
-      } catch {
-        toast.error(
-          callType === 'video'
-            ? 'Camera/microphone permission denied'
-            : 'Microphone permission denied'
-        );
+      } catch (err: unknown) {
+        toast.error(getMediaErrorMessage(err, callType));
         return;
       }
 
@@ -578,6 +664,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     if (!current || callStateRef.current !== 'incoming_ringing') return;
 
     stopRingtone();
+    if (ringTimeoutRef.current) {
+      clearTimeout(ringTimeoutRef.current);
+      ringTimeoutRef.current = null;
+    }
 
     let stream: MediaStream;
     try {
@@ -585,8 +675,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         audio: true,
         video: current.callType === 'video',
       });
-    } catch {
-      toast.error('Microphone/camera permission denied');
+    } catch (err: unknown) {
+      toast.error(getMediaErrorMessage(err, current.callType));
+      await joinSignalingRoom(current.callId, false).catch(() => {});
       await endCall('declined');
       return;
     }

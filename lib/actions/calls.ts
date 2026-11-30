@@ -288,7 +288,7 @@ export async function endCallSession(
     const endedAtIso = endedAt.toISOString();
 
     let nextStatus: CallStatus = 'ended';
-    if (reason === 'declined') {
+    if (reason === 'declined' && existing.status === 'ringing') {
       nextStatus = 'declined';
     } else if (reason === 'missed' || (existing.status === 'ringing' && reason === 'cancelled')) {
       nextStatus = 'missed';
