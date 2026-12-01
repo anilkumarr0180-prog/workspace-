@@ -116,7 +116,7 @@ export async function startCallSession(params: {
       .or(`caller_id.eq.${user.id},callee_id.eq.${user.id},caller_id.eq.${calleeRow.user_id},callee_id.eq.${calleeRow.user_id}`);
 
     // Check if caller or callee is currently in an active/ringing call
-    const { data: activeCalls } = await admin
+    const { data: activeCalls, error: activeCallsError } = await admin
       .from('call_sessions')
       .select('id, caller_id, callee_id, status')
       .in('status', ['ringing', 'active'])
@@ -124,6 +124,11 @@ export async function startCallSession(params: {
         `caller_id.eq.${user.id},callee_id.eq.${user.id},caller_id.eq.${calleeRow.user_id},callee_id.eq.${calleeRow.user_id}`
       )
       .limit(1);
+
+    if (activeCallsError) {
+      console.error('[calls] startCallSession active check failed:', activeCallsError);
+      return { success: false, error: 'Calling service is temporarily unavailable. Please try again later.' };
+    }
 
     if (activeCalls && activeCalls.length > 0) {
       return { success: false, error: 'User is currently on another call' };
@@ -142,7 +147,11 @@ export async function startCallSession(params: {
       .single();
 
     if (insertError || !inserted) {
-      return { success: false, error: insertError?.message || 'Failed to start call session' };
+      if (insertError?.code === '23505') {
+        return { success: false, error: 'User is currently on another call' };
+      }
+      console.error('[calls] startCallSession insert failed:', insertError);
+      return { success: false, error: 'Unable to start call right now. Please try again.' };
     }
 
     return {
@@ -222,7 +231,8 @@ export async function answerCallSession(
       .eq('status', 'ringing');
 
     if (updateError) {
-      return { success: false, error: updateError.message };
+      console.error('[calls] answerCallSession update failed:', updateError);
+      return { success: false, error: 'Unable to answer call right now. Please try again.' };
     }
 
     return { success: true, answeredAt: answeredAtIso };
@@ -288,7 +298,7 @@ export async function endCallSession(
     const endedAtIso = endedAt.toISOString();
 
     let nextStatus: CallStatus = 'ended';
-    if (reason === 'declined') {
+    if (reason === 'declined' && existing.status === 'ringing') {
       nextStatus = 'declined';
     } else if (reason === 'missed' || (existing.status === 'ringing' && reason === 'cancelled')) {
       nextStatus = 'missed';
@@ -317,12 +327,13 @@ export async function endCallSession(
       .select('*')
       .maybeSingle();
 
-    if (updateError) {
-      return { success: false, error: updateError.message };
+    if (!updated && !updateError) {
+      return { success: true, status: nextStatus, durationSeconds };
     }
 
-    if (!updated) {
-      return { success: true, status: nextStatus, durationSeconds };
+    if (updateError) {
+      console.error('[calls] endCallSession update failed:', updateError);
+      return { success: false, error: 'Unable to end call cleanly.' };
     }
 
     // Insert system call-log message into the conversation

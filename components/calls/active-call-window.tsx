@@ -63,6 +63,9 @@ export default function ActiveCallWindow({
     }
   }, [localStream, isExpanded, isCameraOff, isScreenSharing]);
 
+  const hasRemoteVideo =
+    activeCall.callType === 'video' && !isPeerCameraOff && Boolean(remoteStream);
+
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream;
@@ -70,7 +73,7 @@ export default function ActiveCallWindow({
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream;
     }
-  }, [remoteStream, isExpanded]);
+  }, [remoteStream, isExpanded, hasRemoteVideo]);
 
   const initials =
     activeCall.peerName
@@ -86,9 +89,6 @@ export default function ActiveCallWindow({
       : callState === 'connecting'
       ? 'Connecting...'
       : formatDuration(elapsedSeconds);
-
-  const hasRemoteVideo =
-    activeCall.callType === 'video' && !isPeerCameraOff && Boolean(remoteStream);
 
   return (
     <>

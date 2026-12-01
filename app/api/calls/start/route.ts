@@ -16,6 +16,8 @@ export async function POST(request: NextRequest) {
         ? 403
         : result.error?.includes('another call')
         ? 409
+        : result.error?.includes('temporarily unavailable')
+        ? 503
         : 400;
       return NextResponse.json({ error: result.error }, { status });
     }
