@@ -14,6 +14,7 @@ import {
   calculateTimesheetPaidAmount,
   isClientAuthorizedForTimesheet,
 } from '@/lib/payments/timesheet-accounting';
+import { getPublicProfilesMap } from '@/lib/domain/public-profiles';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -1016,7 +1017,6 @@ export async function getFreelancerTimesheets(
         created_at,
         updated_at,
         contracts:contracts!contract_id (title, hourly_rate),
-        client:profiles!client_id (full_name),
         time_entries (
           id,
           contract_id,
@@ -1080,9 +1080,16 @@ export async function getFreelancerTimesheets(
       }>;
     }
 
-    const mapped: TimesheetWithDetails[] = ((data as unknown as RawQueryRow[]) || []).map((row) => {
+    const rawRows = (data as unknown as RawQueryRow[]) || [];
+    const clientProfiles = await getPublicProfilesMap(
+      supabase,
+      rawRows.map((r) => r.client_id)
+    );
+
+    const mapped: TimesheetWithDetails[] = rawRows.map((row) => {
       const cObj = Array.isArray(row.contracts) ? row.contracts[0] : row.contracts;
       const clObj = Array.isArray(row.client) ? row.client[0] : row.client;
+      const clPub = clientProfiles.get(row.client_id);
 
       const totalAmount = Number(row.total_amount) || 0;
       const matchedPaid = calculateTimesheetPaidAmount({
@@ -1114,7 +1121,7 @@ export async function getFreelancerTimesheets(
         updatedAt: row.updated_at,
         contractTitle: cObj?.title || 'Hourly Contract',
         hourlyRate: Number(cObj?.hourly_rate) || 0,
-        clientName: clObj?.full_name || 'Client',
+        clientName: clPub?.fullName || clObj?.full_name || 'Client',
         timeEntries: (row.time_entries || []).map((e) => ({
           id: e.id,
           contractId: e.contract_id,
@@ -1201,8 +1208,6 @@ export async function getContractTimesheets(
         created_at,
         updated_at,
         contracts:contracts!contract_id (title, hourly_rate),
-        freelancer:profiles!freelancer_id (full_name),
-        client:profiles!client_id (full_name),
         time_entries (
           id,
           contract_id,
@@ -1266,10 +1271,18 @@ export async function getContractTimesheets(
       }>;
     }
 
-    const mapped: TimesheetWithDetails[] = ((data as unknown as RawQueryRow[]) || []).map((row) => {
+    const rawContractRows = (data as unknown as RawQueryRow[]) || [];
+    const contractProfiles = await getPublicProfilesMap(
+      supabase,
+      rawContractRows.flatMap((r) => [r.client_id, r.freelancer_id])
+    );
+
+    const mapped: TimesheetWithDetails[] = rawContractRows.map((row) => {
       const cObj = Array.isArray(row.contracts) ? row.contracts[0] : row.contracts;
       const clObj = Array.isArray(row.client) ? row.client[0] : row.client;
+      const clPub = contractProfiles.get(row.client_id);
       const flObj = Array.isArray(row.freelancer) ? row.freelancer[0] : row.freelancer;
+      const flPub = contractProfiles.get(row.freelancer_id);
 
       const totalAmount = Number(row.total_amount) || 0;
       const matchedPaid = calculateTimesheetPaidAmount({
@@ -1302,8 +1315,8 @@ export async function getContractTimesheets(
         updatedAt: row.updated_at,
         contractTitle: cObj?.title || 'Hourly Contract',
         hourlyRate: Number(cObj?.hourly_rate) || 0,
-        freelancerName: flObj?.full_name || 'Freelancer',
-        clientName: clObj?.full_name || 'Client',
+        freelancerName: flPub?.fullName || flObj?.full_name || 'Freelancer',
+        clientName: clPub?.fullName || clObj?.full_name || 'Client',
         timeEntries: (row.time_entries || []).map((e) => ({
           id: e.id,
           contractId: e.contract_id,

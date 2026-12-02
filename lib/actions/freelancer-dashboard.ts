@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { Job, ProjectType, ExperienceLevel, ProjectDuration, ClientInfo } from '@/lib/types';
+import { getPublicProfilesMap, type PublicProfileSummary } from '@/lib/domain/public-profiles';
 import { ProposalRecord } from '@/lib/actions/proposals';
 
 export interface FreelancerDashboardStats {
@@ -148,7 +149,10 @@ interface SupabaseRawJob {
   }> | null;
 }
 
-function mapSupabaseJob(row: SupabaseRawJob): Job {
+function mapSupabaseJob(
+  row: SupabaseRawJob,
+  publicProfile?: PublicProfileSummary | null
+): Job {
   const profileRaw = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
   const companyRaw = Array.isArray(row.companies) ? row.companies[0] : row.companies;
   const categoryRaw = Array.isArray(row.categories) ? row.categories[0] : row.categories;
@@ -159,21 +163,28 @@ function mapSupabaseJob(row: SupabaseRawJob): Job {
         .filter((name): name is string => Boolean(name))
     : [];
 
-  const fReviewCount = profileRaw?.review_count ? Number(profileRaw.review_count) : 0;
-  const fRatingVal = profileRaw?.rating !== null && profileRaw?.rating !== undefined ? Number(profileRaw.rating) : null;
-  const fTotalSpent = profileRaw?.total_spent ? Number(profileRaw.total_spent) : 0;
+  const fReviewCount = publicProfile ? publicProfile.reviewCount : profileRaw?.review_count ? Number(profileRaw.review_count) : 0;
+  const fRatingVal = publicProfile
+    ? publicProfile.rating
+    : profileRaw?.rating !== null && profileRaw?.rating !== undefined
+    ? Number(profileRaw.rating)
+    : null;
+  const fTotalSpent = publicProfile ? undefined : profileRaw?.total_spent ? Number(profileRaw.total_spent) : 0;
+  const paymentVerified = publicProfile ? publicProfile.paymentVerified : (fTotalSpent ?? 0) > 0;
+  const memberSinceRaw = publicProfile ? publicProfile.createdAt : profileRaw?.created_at;
 
   const clientInfo: ClientInfo = {
     id: row.client_id,
-    name: profileRaw?.full_name || 'Client',
+    name: publicProfile?.fullName || profileRaw?.full_name || 'Client',
     companyName: companyRaw?.name || undefined,
     location: companyRaw?.location || 'Remote / Worldwide',
     rating: fReviewCount > 0 && fRatingVal !== null ? fRatingVal : null,
     reviewCount: fReviewCount,
     totalSpent: fTotalSpent,
-    paymentVerified: fTotalSpent > 0,
-    memberSince: profileRaw?.created_at
-      ? new Date(profileRaw.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+    spendTier: publicProfile?.spendTier ?? null,
+    paymentVerified,
+    memberSince: memberSinceRaw
+      ? new Date(memberSinceRaw).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
       : 'Active Member',
     hireRate: null,
     openJobsCount: null,
@@ -308,7 +319,6 @@ export async function getFreelancerDashboardData(): Promise<FreelancerDashboardR
             proposals_count,
             is_featured,
             created_at,
-            profiles!client_id (id, full_name, avatar_url, rating, review_count, total_spent, created_at),
             companies (id, name, location),
             categories (id, name, slug),
             job_skills (skills (id, name, slug))
@@ -337,7 +347,6 @@ export async function getFreelancerDashboardData(): Promise<FreelancerDashboardR
           proposals_count,
           is_featured,
           created_at,
-          profiles!client_id (id, full_name, avatar_url, rating, review_count, total_spent, created_at),
           companies (id, name, location),
           categories (id, name, slug),
           job_skills (skills (id, name, slug))
@@ -457,26 +466,32 @@ export async function getFreelancerDashboardData(): Promise<FreelancerDashboardR
     const savedJobTimestamps = new Map<string, string>();
     const rawSavedRows = savedRowsRes.data;
 
+    const savedJobItems: SupabaseRawJob[] = [];
     for (const sRow of (rawSavedRows as unknown as SavedRowItem[]) || []) {
       const jobObj = Array.isArray(sRow.jobs) ? sRow.jobs[0] : sRow.jobs;
       if (jobObj && jobObj.id) {
-        savedJobs.push(mapSupabaseJob(jobObj));
+        savedJobItems.push(jobObj);
         savedJobTimestamps.set(jobObj.id, sRow.created_at);
       }
     }
 
-    // Exclude jobs the freelancer already applied to
     const appliedJobIds = new Set(proposals.map((p) => p.jobId));
+    const rawRecommendedList = ((recommendedRowsRes.data as unknown as SupabaseRawJob[]) || [])
+      .filter((j) => !appliedJobIds.has(j.id))
+      .slice(0, 3);
 
-    let recommendedJobs: Job[] = [];
-    const rawRecommendedRows = recommendedRowsRes.data;
+    const jobPublicProfiles = await getPublicProfilesMap(supabase, [
+      ...savedJobItems.map((j) => j.client_id),
+      ...rawRecommendedList.map((j) => j.client_id),
+    ]);
 
-    if (rawRecommendedRows && rawRecommendedRows.length > 0) {
-      recommendedJobs = (rawRecommendedRows as unknown as SupabaseRawJob[])
-        .filter((j) => !appliedJobIds.has(j.id))
-        .slice(0, 3)
-        .map(mapSupabaseJob);
+    for (const jobObj of savedJobItems) {
+      savedJobs.push(mapSupabaseJob(jobObj, jobPublicProfiles.get(jobObj.client_id)));
     }
+
+    const recommendedJobs: Job[] = rawRecommendedList.map((j) =>
+      mapSupabaseJob(j, jobPublicProfiles.get(j.client_id))
+    );
 
     // 5. Calculate Genuine Statistics
     const submittedProposals = proposals.length;

@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { MilestoneStatus, LedgerEventType, LedgerStatus } from '@/lib/types';
+import { getPublicProfilesMap } from '@/lib/domain/public-profiles';
 
 export interface ClientBillingStats {
   totalEscrowFunded: number;
@@ -345,8 +346,6 @@ export async function getClientBillingData(): Promise<ClientBillingDataResult> {
           description,
           metadata,
           created_at,
-          from_profile:profiles!from_user_id (full_name),
-          to_profile:profiles!to_user_id (full_name),
           milestones:contract_milestones!milestone_id (title),
           contracts:contract_id (id, title)
         `)
@@ -354,10 +353,16 @@ export async function getClientBillingData(): Promise<ClientBillingDataResult> {
         .order('created_at', { ascending: false });
 
       const rawLedger = (ledgerData as unknown as RawLedgerRow[]) || [];
+      const ledgerProfiles = await getPublicProfilesMap(
+        supabase,
+        rawLedger.flatMap((r) => [r.from_user_id, r.to_user_id])
+      );
 
       for (const row of rawLedger) {
         const fromObj = Array.isArray(row.from_profile) ? row.from_profile[0] : row.from_profile;
         const toObj = Array.isArray(row.to_profile) ? row.to_profile[0] : row.to_profile;
+        const fromPub = row.from_user_id ? ledgerProfiles.get(row.from_user_id) : undefined;
+        const toPub = row.to_user_id ? ledgerProfiles.get(row.to_user_id) : undefined;
         const milestoneObj = Array.isArray(row.milestones) ? row.milestones[0] : row.milestones;
         const contractObj = Array.isArray(row.contracts) ? row.contracts[0] : row.contracts;
 
@@ -385,8 +390,8 @@ export async function getClientBillingData(): Promise<ClientBillingDataResult> {
           status: row.status as LedgerStatus,
           description: row.description,
           createdAt: row.created_at,
-          fromUserName: fromObj?.full_name || (row.from_user_id === user.id ? 'You (Client)' : 'Escrow Pool'),
-          toUserName: toObj?.full_name || (row.to_user_id ? 'Freelancer' : 'Workspace Escrow Hold'),
+          fromUserName: fromPub?.fullName || fromObj?.full_name || (row.from_user_id === user.id ? 'You (Client)' : 'Escrow Pool'),
+          toUserName: toPub?.fullName || toObj?.full_name || (row.to_user_id ? 'Freelancer' : 'Workspace Escrow Hold'),
           metadata: meta,
           paymentMethod: provider,
         });

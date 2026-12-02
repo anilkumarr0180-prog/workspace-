@@ -1,10 +1,12 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { Freelancer, PublicFreelancer, TaxonomySkill } from '@/lib/types';
 import { INITIAL_FREELANCERS } from '@/lib/mock-data';
 
 interface DbSkillJoin {
+  profile_id?: string;
   skills: {
     id: string;
     name: string;
@@ -22,9 +24,32 @@ interface DbProfileRow {
   hourly_rate: number | null;
   rating: number;
   review_count: number;
-  total_earnings: number;
+  earnings_tier?: string | null;
   created_at: string;
-  freelancer_skills: DbSkillJoin[] | null;
+  freelancer_skills?: DbSkillJoin[] | null;
+}
+
+async function fetchFreelancerSkillsMap(
+  supabase: SupabaseClient,
+  profileIds: string[]
+): Promise<Map<string, TaxonomySkill[]>> {
+  const map = new Map<string, TaxonomySkill[]>();
+  if (profileIds.length === 0) return map;
+
+  const { data } = await supabase
+    .from('freelancer_skills')
+    .select('profile_id, skills (id, name, slug)')
+    .in('profile_id', profileIds);
+
+  if (!Array.isArray(data)) return map;
+
+  for (const row of data as unknown as DbSkillJoin[]) {
+    if (!row.profile_id || !row.skills?.id || !row.skills?.name) continue;
+    const list = map.get(row.profile_id) || [];
+    list.push(row.skills);
+    map.set(row.profile_id, list);
+  }
+  return map;
 }
 
 export interface GetFreelancersResult {
@@ -49,8 +74,13 @@ export interface FreelancerQueryFilters {
 /**
  * Maps a real database profile row into the standard Freelancer interface.
  */
-function mapProfileRowToFreelancer(row: DbProfileRow): Freelancer {
-  const skillsList: string[] = Array.isArray(row.freelancer_skills)
+function mapProfileRowToFreelancer(
+  row: DbProfileRow,
+  skillsFromMap?: TaxonomySkill[]
+): Freelancer {
+  const skillsList: string[] = skillsFromMap
+    ? skillsFromMap.map((s) => s.name)
+    : Array.isArray(row.freelancer_skills)
     ? row.freelancer_skills
         .map((fs) => fs.skills?.name)
         .filter((name): name is string => Boolean(name))
@@ -59,12 +89,7 @@ function mapProfileRowToFreelancer(row: DbProfileRow): Freelancer {
   const hourlyRate = row.hourly_rate ? Number(row.hourly_rate) : 0;
   const rating = row.rating ? Number(row.rating) : 5.0;
   const reviewCount = row.review_count ? Number(row.review_count) : 0;
-  const totalEarningsNum = row.total_earnings ? Number(row.total_earnings) : 0;
-
-  const totalEarningsFormatted =
-    totalEarningsNum >= 1000
-      ? `$${Math.round(totalEarningsNum / 1000)}k+`
-      : `$${totalEarningsNum}`;
+  const totalEarningsFormatted = row.earnings_tier || '$0';
 
   const jobSuccessScore = reviewCount > 0 ? (rating >= 4.8 ? 100 : Math.round(rating * 20)) : 100;
 
@@ -98,8 +123,9 @@ function mapProfileRowToFreelancer(row: DbProfileRow): Freelancer {
     location: 'Remote / Global',
     localTime: 'Flexible Timezone',
     totalEarnings: totalEarningsFormatted,
-    hoursWorked: Math.max(10, Math.round(totalEarningsNum / Math.max(hourlyRate || 25, 20))),
-    completedJobsCount: Math.max(reviewCount, totalEarningsNum > 0 ? 1 : 0),
+    earningsTier: row.earnings_tier ?? null,
+    hoursWorked: Math.max(10, reviewCount * 20),
+    completedJobsCount: Math.max(reviewCount, row.earnings_tier && row.earnings_tier !== '$0' ? 1 : 0),
     primaryCategory: 'Development & IT',
     skills: skillsList.length > 0 ? skillsList : ['General Specialist'],
     availability: 'Available now',
@@ -120,7 +146,7 @@ export async function getFreelancers(filters: FreelancerQueryFilters = {}): Prom
     const supabase = await createClient();
 
     let query = supabase
-      .from('profiles')
+      .from('public_profiles')
       .select(
         `
         id,
@@ -132,20 +158,12 @@ export async function getFreelancers(filters: FreelancerQueryFilters = {}): Prom
         hourly_rate,
         rating,
         review_count,
-        total_earnings,
-        created_at,
-        freelancer_skills (
-          skills (
-            id,
-            name,
-            slug
-          )
-        )
+        earnings_tier,
+        created_at
       `,
         { count: 'exact' }
       )
-      .eq('can_work', true)
-      .eq('is_suspended', false);
+      .eq('can_work', true);
 
     // Keyword search across profile text fields
     if (filters.query && filters.query.trim()) {
@@ -189,7 +207,14 @@ export async function getFreelancers(filters: FreelancerQueryFilters = {}): Prom
     }
 
     if (data) {
-      let mapped = (data as unknown as DbProfileRow[]).map(mapProfileRowToFreelancer);
+      const rows = data as unknown as DbProfileRow[];
+      const skillsMap = await fetchFreelancerSkillsMap(
+        supabase,
+        rows.map((r) => r.id)
+      );
+      let mapped = rows.map((row) =>
+        mapProfileRowToFreelancer(row, skillsMap.get(row.id) || [])
+      );
 
       // In-memory category filter if requested
       if (filters.category && filters.category !== 'all') {
@@ -237,7 +262,7 @@ export async function getFeaturedFreelancers(limit = 6): Promise<{ freelancers: 
     const supabase = await createClient();
 
     const { data, error } = await supabase
-      .from('profiles')
+      .from('public_profiles')
       .select(`
         id,
         username,
@@ -248,18 +273,10 @@ export async function getFeaturedFreelancers(limit = 6): Promise<{ freelancers: 
         hourly_rate,
         rating,
         review_count,
-        total_earnings,
-        created_at,
-        freelancer_skills (
-          skills (
-            id,
-            name,
-            slug
-          )
-        )
+        earnings_tier,
+        created_at
       `)
       .eq('can_work', true)
-      .eq('is_suspended', false)
       .order('rating', { ascending: false })
       .order('review_count', { ascending: false })
       .limit(limit);
@@ -281,12 +298,14 @@ export async function getFeaturedFreelancers(limit = 6): Promise<{ freelancers: 
       };
     }
 
-    const freelancers: PublicFreelancer[] = (data as unknown as DbProfileRow[]).map((row) => {
-      const skills: TaxonomySkill[] = Array.isArray(row.freelancer_skills)
-        ? row.freelancer_skills
-            .map((fs) => fs.skills)
-            .filter((s): s is TaxonomySkill => Boolean(s && s.id && s.name))
-        : [];
+    const rows = data as unknown as DbProfileRow[];
+    const skillsMap = await fetchFreelancerSkillsMap(
+      supabase,
+      rows.map((r) => r.id)
+    );
+
+    const freelancers: PublicFreelancer[] = rows.map((row) => {
+      const skills = skillsMap.get(row.id) || [];
 
       return {
         id: row.id,
@@ -298,7 +317,8 @@ export async function getFeaturedFreelancers(limit = 6): Promise<{ freelancers: 
         hourlyRate: row.hourly_rate ? Number(row.hourly_rate) : null,
         rating: row.rating ? Number(row.rating) : 5,
         reviewCount: row.review_count ? Number(row.review_count) : 0,
-        totalEarnings: row.total_earnings ? Number(row.total_earnings) : 0,
+        totalEarnings: 0,
+        earningsTier: row.earnings_tier ?? null,
         skills,
         createdAt: row.created_at,
       };
@@ -342,7 +362,7 @@ export async function getFreelancerByUsername(
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanIdentifier);
 
     let query = supabase
-      .from('profiles')
+      .from('public_profiles')
       .select(`
         id,
         username,
@@ -353,17 +373,9 @@ export async function getFreelancerByUsername(
         hourly_rate,
         rating,
         review_count,
-        total_earnings,
-        created_at,
-        freelancer_skills (
-          skills (
-            id,
-            name,
-            slug
-          )
-        )
-      `)
-      .eq('is_suspended', false);
+        earnings_tier,
+        created_at
+      `);
 
     if (isUuid) {
       query = query.or(`id.eq.${cleanIdentifier},username.ilike.${cleanIdentifier}`);
@@ -374,11 +386,8 @@ export async function getFreelancerByUsername(
     const { data, error } = await query.maybeSingle();
 
     if (!error && data) {
-      const skills: TaxonomySkill[] = Array.isArray(data.freelancer_skills)
-        ? (data.freelancer_skills as unknown as DbSkillJoin[])
-            .map((fs) => fs.skills)
-            .filter((s): s is TaxonomySkill => Boolean(s && s.id && s.name))
-        : [];
+      const skillsMap = await fetchFreelancerSkillsMap(supabase, [data.id]);
+      const skills = skillsMap.get(data.id) || [];
 
       const freelancer: PublicFreelancer = {
         id: data.id,
@@ -390,7 +399,8 @@ export async function getFreelancerByUsername(
         hourlyRate: data.hourly_rate ? Number(data.hourly_rate) : null,
         rating: data.rating ? Number(data.rating) : 5,
         reviewCount: data.review_count ? Number(data.review_count) : 0,
-        totalEarnings: data.total_earnings ? Number(data.total_earnings) : 0,
+        totalEarnings: 0,
+        earningsTier: data.earnings_tier ?? null,
         skills,
         createdAt: data.created_at,
       };

@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 import { getAdminSupabaseClient } from '@/lib/supabase/admin';
+import { getPublicProfilesMap, type PublicProfileSummary } from '@/lib/domain/public-profiles';
 import { payoutEngine } from '@/lib/services/payout-engine';
 import {
   ContractMilestone,
@@ -117,14 +118,18 @@ function parseAttachments(val: unknown): DeliveryAttachment[] {
   return [];
 }
 
-function mapDeliveryRow(row: RawDeliveryRow): MilestoneDelivery {
+function mapDeliveryRow(
+  row: RawDeliveryRow,
+  publicProfiles?: Map<string, PublicProfileSummary>
+): MilestoneDelivery {
   const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+  const pub = publicProfiles?.get(row.freelancer_id);
   return {
     id: row.id,
     milestoneId: row.milestone_id,
     freelancerId: row.freelancer_id,
-    freelancerName: profileObj?.full_name || undefined,
-    freelancerAvatar: profileObj?.avatar_url || null,
+    freelancerName: pub?.fullName || profileObj?.full_name || undefined,
+    freelancerAvatar: pub?.avatarUrl ?? profileObj?.avatar_url ?? null,
     deliveryNotes: row.delivery_notes,
     attachments: parseAttachments(row.attachments),
     submittedAt: row.submitted_at,
@@ -137,18 +142,25 @@ function mapDeliveryRow(row: RawDeliveryRow): MilestoneDelivery {
   };
 }
 
-function mapMilestoneRow(row: RawMilestoneRow): ContractMilestone {
+function mapMilestoneRow(
+  row: RawMilestoneRow,
+  publicProfiles?: Map<string, PublicProfileSummary>
+): ContractMilestone {
   const clientObj = Array.isArray(row.client) ? row.client[0] : row.client;
   const freelancerObj = Array.isArray(row.freelancer) ? row.freelancer[0] : row.freelancer;
-  const deliveries = (row.milestone_deliveries || []).map(mapDeliveryRow);
+  const clientPub = publicProfiles?.get(row.client_id);
+  const freelancerPub = publicProfiles?.get(row.freelancer_id);
+  const deliveries = (row.milestone_deliveries || []).map((d) =>
+    mapDeliveryRow(d, publicProfiles)
+  );
 
   return {
     id: row.id,
     contractId: row.contract_id,
     clientId: row.client_id,
-    clientName: clientObj?.full_name || undefined,
+    clientName: clientPub?.fullName || clientObj?.full_name || undefined,
     freelancerId: row.freelancer_id,
-    freelancerName: freelancerObj?.full_name || undefined,
+    freelancerName: freelancerPub?.fullName || freelancerObj?.full_name || undefined,
     title: row.title,
     description: row.description,
     amount: Number(row.amount),
@@ -197,8 +209,6 @@ export async function getContractMilestones(contractId: string): Promise<Milesto
         status,
         created_at,
         updated_at,
-        client:profiles!client_id (full_name),
-        freelancer:profiles!freelancer_id (full_name),
         milestone_deliveries (
           id,
           milestone_id,
@@ -211,8 +221,7 @@ export async function getContractMilestones(contractId: string): Promise<Milesto
           reviewed_by,
           reviewed_at,
           version,
-          created_at,
-          profiles:profiles!freelancer_id (full_name, avatar_url)
+          created_at
         )
       `)
       .eq('contract_id', contractId.trim())
@@ -222,7 +231,14 @@ export async function getContractMilestones(contractId: string): Promise<Milesto
       return { success: false, milestones: [], error: error.message, code: error.code };
     }
 
-    const mapped = ((data as unknown as RawMilestoneRow[]) || []).map(mapMilestoneRow);
+    const rawRows = (data as unknown as RawMilestoneRow[]) || [];
+    const milestoneUserIds = rawRows.flatMap((r) => [
+      r.client_id,
+      r.freelancer_id,
+      ...(r.milestone_deliveries || []).map((d) => d.freelancer_id),
+    ]);
+    const publicProfiles = await getPublicProfilesMap(supabase, milestoneUserIds);
+    const mapped = rawRows.map((r) => mapMilestoneRow(r, publicProfiles));
 
     // If no milestones exist on a fixed-price contract, idempotently initialize Milestone 1
     if (mapped.length === 0) {
@@ -267,8 +283,6 @@ export async function getContractMilestones(contractId: string): Promise<Milesto
             status,
             created_at,
             updated_at,
-            client:profiles!client_id (full_name),
-            freelancer:profiles!freelancer_id (full_name),
             milestone_deliveries (
               id,
               milestone_id,
@@ -281,15 +295,23 @@ export async function getContractMilestones(contractId: string): Promise<Milesto
               reviewed_by,
               reviewed_at,
               version,
-              created_at,
-              profiles:profiles!freelancer_id (full_name, avatar_url)
+              created_at
             )
           `)
           .eq('contract_id', contractId.trim())
           .order('sequence_order', { ascending: true });
 
         if (refetched && refetched.length > 0) {
-          const remapped = ((refetched as unknown as RawMilestoneRow[]) || []).map(mapMilestoneRow);
+          const refetchedRows = refetched as unknown as RawMilestoneRow[];
+          const refetchedProfiles = await getPublicProfilesMap(
+            supabase,
+            refetchedRows.flatMap((r) => [
+              r.client_id,
+              r.freelancer_id,
+              ...(r.milestone_deliveries || []).map((d) => d.freelancer_id),
+            ])
+          );
+          const remapped = refetchedRows.map((r) => mapMilestoneRow(r, refetchedProfiles));
           return { success: true, milestones: remapped };
         }
       }
@@ -342,8 +364,7 @@ export async function getMilestoneDeliveries(milestoneId: string): Promise<Deliv
         reviewed_by,
         reviewed_at,
         version,
-        created_at,
-        profiles:profiles!freelancer_id (full_name, avatar_url)
+        created_at
       `)
       .eq('milestone_id', milestoneId.trim())
       .order('version', { ascending: false });
@@ -352,7 +373,12 @@ export async function getMilestoneDeliveries(milestoneId: string): Promise<Deliv
       return { success: false, deliveries: [], error: error.message, code: error.code };
     }
 
-    const mapped = ((data as unknown as RawDeliveryRow[]) || []).map(mapDeliveryRow);
+    const rawDeliveries = (data as unknown as RawDeliveryRow[]) || [];
+    const deliveryProfiles = await getPublicProfilesMap(
+      supabase,
+      rawDeliveries.map((d) => d.freelancer_id)
+    );
+    const mapped = rawDeliveries.map((d) => mapDeliveryRow(d, deliveryProfiles));
     return { success: true, deliveries: mapped };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to fetch deliveries.';

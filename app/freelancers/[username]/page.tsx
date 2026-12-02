@@ -259,7 +259,7 @@ async function FreelancerProfileDetails({ params }: FreelancerPageProps) {
           <div className="bg-slate-50/70 p-3.5 rounded-xl border border-slate-100">
             <span className="text-slate-400 text-xs block font-medium">Total Earned</span>
             <strong className="text-base font-extrabold text-slate-900 mt-0.5 block">
-              ${freelancer.totalEarnings.toLocaleString()}
+              {freelancer.earningsTier || `$${freelancer.totalEarnings.toLocaleString()}`}
             </strong>
           </div>
 

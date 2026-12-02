@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { Job, ProjectType, ExperienceLevel, ProjectDuration, ClientInfo } from '@/lib/types';
+import { getPublicProfilesMap } from '@/lib/domain/public-profiles';
 
 interface SavedJobResult {
   savedJobs: Job[];
@@ -58,7 +59,6 @@ export async function getSavedJobs(): Promise<SavedJobResult> {
           proposals_count,
           is_featured,
           created_at,
-          profiles!client_id (id, full_name, avatar_url, rating, review_count, total_spent, created_at),
           companies (id, name, location),
           categories (id, name, slug),
           job_skills (skills (id, name, slug))
@@ -97,15 +97,24 @@ export async function getSavedJobs(): Promise<SavedJobResult> {
       job_skills?: Array<{ skills?: { id?: string; name?: string | null } | null }> | null;
     }
 
+    const rawJobsList: RawSavedJobItem[] = [];
     for (const row of data || []) {
       const jobsData = row.jobs;
       const rawJob: RawSavedJobItem | null = Array.isArray(jobsData)
         ? (jobsData[0] as unknown as RawSavedJobItem)
         : (jobsData as unknown as RawSavedJobItem);
-      if (!rawJob) continue;
+      if (rawJob) rawJobsList.push(rawJob);
+    }
 
+    const publicProfiles = await getPublicProfilesMap(
+      supabase,
+      rawJobsList.map((j) => j.client_id)
+    );
+
+    for (const rawJob of rawJobsList) {
       savedJobIds.push(rawJob.id);
 
+      const pub = publicProfiles.get(rawJob.client_id);
       const profile = rawJob.profiles || {};
       const company = rawJob.companies || null;
       const categoryName = rawJob.categories?.name || 'Development & IT';
@@ -115,21 +124,28 @@ export async function getSavedJobs(): Promise<SavedJobResult> {
             .filter((name): name is string => Boolean(name))
         : [];
 
-      const sReviewCount = Number(profile.review_count) || 0;
-      const sRatingVal = profile.rating !== null && profile.rating !== undefined ? Number(profile.rating) : null;
-      const sTotalSpent = Number(profile.total_spent) || 0;
+      const sReviewCount = pub ? pub.reviewCount : Number(profile.review_count) || 0;
+      const sRatingVal = pub
+        ? pub.rating
+        : profile.rating !== null && profile.rating !== undefined
+        ? Number(profile.rating)
+        : null;
+      const sTotalSpent = pub ? undefined : Number(profile.total_spent) || 0;
+      const paymentVerified = pub ? pub.paymentVerified : (sTotalSpent ?? 0) > 0;
+      const memberSinceRaw = pub ? pub.createdAt : profile.created_at;
 
       const clientInfo: ClientInfo = {
         id: rawJob.client_id,
-        name: profile.full_name || 'Client',
+        name: pub?.fullName || profile.full_name || 'Client',
         companyName: company?.name || undefined,
         location: company?.location || 'Remote / Worldwide',
         rating: sReviewCount > 0 && sRatingVal !== null ? sRatingVal : null,
         reviewCount: sReviewCount,
         totalSpent: sTotalSpent,
-        paymentVerified: sTotalSpent > 0,
-        memberSince: profile.created_at
-          ? new Date(profile.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+        spendTier: pub?.spendTier ?? null,
+        paymentVerified,
+        memberSince: memberSinceRaw
+          ? new Date(memberSinceRaw).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
           : 'Recent Member',
         hireRate: null,
         openJobsCount: null,
