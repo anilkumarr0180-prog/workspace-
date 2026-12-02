@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { getAdminSupabaseClient } from '@/lib/supabase/admin';
+import { getPublicProfilesMap } from '@/lib/domain/public-profiles';
 import { ActiveTimerSession, Contract, TimeEntry, Timesheet, WorkDiarySlot } from '@/lib/types';
 import {
   type TimerStopDiscardReason,
@@ -383,7 +384,6 @@ export async function getFreelancerTimeTrackingData(): Promise<FreelancerTimeDas
         created_at,
         updated_at,
         jobs (id, title),
-        profiles!client_id (id, full_name),
         companies (id, name)
       `)
       .eq('freelancer_id', user.id)
@@ -424,9 +424,16 @@ export async function getFreelancerTimeTrackingData(): Promise<FreelancerTimeDas
     }
 
     const contractsMap = new Map<string, Contract>();
-    const eligibleContracts: Contract[] = ((rawContracts as unknown as ContractRow[]) || []).map((row) => {
+    const rawContractList = (rawContracts as unknown as ContractRow[]) || [];
+    const clientProfiles = await getPublicProfilesMap(
+      supabase,
+      rawContractList.map((r) => r.client_id)
+    );
+
+    const eligibleContracts: Contract[] = rawContractList.map((row) => {
       const jobObj = Array.isArray(row.jobs) ? row.jobs[0] : row.jobs;
       const profObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+      const clPub = clientProfiles.get(row.client_id);
       const compObj = Array.isArray(row.companies) ? row.companies[0] : row.companies;
 
       const c: Contract = {
@@ -435,7 +442,7 @@ export async function getFreelancerTimeTrackingData(): Promise<FreelancerTimeDas
         jobId: row.job_id,
         jobTitle: jobObj?.title || row.title,
         clientId: row.client_id,
-        clientName: profObj?.full_name || undefined,
+        clientName: clPub?.fullName || profObj?.full_name || undefined,
         companyId: row.company_id || null,
         companyName: compObj?.name || null,
         freelancerId: row.freelancer_id,

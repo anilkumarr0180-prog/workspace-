@@ -1,10 +1,19 @@
 'use server';
 
 import { createClient } from '../supabase/server';
-import { Job, ProjectType, ExperienceLevel, ProjectDuration, ClientInfo } from '../types';
-import { INITIAL_JOBS } from '../mock-data';
+import { Job, ProjectType, ExperienceLevel, ProjectDuration } from '../types';
 import { createNotification } from './notifications';
 import { queueAndDispatchEmail } from '../email/queue';
+import {
+  mapSupabaseJobToFrontend,
+  searchJobsWithClient,
+  getJobByIdWithClient,
+  type GetJobsFilters,
+  type GetJobsResult,
+  type SupabaseJobRow,
+} from '../domain/jobs';
+
+export type { GetJobsFilters, GetJobsResult };
 
 export interface CreateJobInput {
   title: string;
@@ -24,149 +33,6 @@ export interface CreateJobInput {
   companyName?: string;
 }
 
-export interface GetJobsFilters {
-  query?: string;
-  category?: string;
-  projectType?: string;
-  experienceLevel?: string;
-  minBudget?: number;
-  page?: number;
-  limit?: number;
-  sortBy?: 'newest' | 'budget_high' | 'proposals_low';
-}
-
-export interface GetJobsResult {
-  jobs: Job[];
-  total: number;
-  source: 'supabase' | 'fallback';
-  page: number;
-  limit: number;
-}
-
-interface ProfileJoin {
-  id?: string;
-  full_name?: string | null;
-  avatar_url?: string | null;
-  rating?: number | null;
-  review_count?: number | null;
-  total_spent?: number | null;
-  created_at?: string | null;
-  company_name?: string | null;
-}
-
-interface CompanyJoin {
-  id?: string;
-  name?: string | null;
-  location?: string | null;
-}
-
-interface CategoryJoin {
-  id?: string;
-  name?: string | null;
-  slug?: string | null;
-}
-
-interface SupabaseJobRow {
-  id: string;
-  client_id: string;
-  company_id?: string | null;
-  category_id?: string | null;
-  title: string;
-  description: string;
-  project_type: string;
-  budget_min?: number | null;
-  budget_max?: number | null;
-  experience_level: string;
-  duration: string;
-  status: string;
-  proposals_count?: number | null;
-  is_featured?: boolean | null;
-  created_at: string;
-  updated_at?: string;
-  responsibilities?: string[] | null;
-  deliverables?: string[] | null;
-  profiles?: ProfileJoin | ProfileJoin[] | null;
-  companies?: CompanyJoin | CompanyJoin[] | null;
-  categories?: CategoryJoin | CategoryJoin[] | null;
-  job_skills?: Array<{
-    skills?: {
-      id?: string;
-      name?: string | null;
-      slug?: string | null;
-    } | null;
-  }> | null;
-}
-
-/**
- * Maps a raw Supabase job row with joins to the standard frontend Job interface.
- */
-function mapSupabaseJobToFrontend(row: SupabaseJobRow): Job {
-  const profileRaw = row.profiles;
-  const profile: ProfileJoin = Array.isArray(profileRaw) ? profileRaw[0] || {} : profileRaw || {};
-
-  const companyRaw = row.companies;
-  const company: CompanyJoin | null = Array.isArray(companyRaw) ? companyRaw[0] || null : companyRaw || null;
-
-  const categoryRaw = row.categories;
-  const categoryObj: CategoryJoin | null = Array.isArray(categoryRaw) ? categoryRaw[0] || null : categoryRaw || null;
-  const categoryName = categoryObj?.name || 'Development & IT';
-
-  const skillsList: string[] = Array.isArray(row.job_skills)
-    ? row.job_skills
-        .map((js) => js.skills?.name)
-        .filter((name): name is string => Boolean(name))
-    : [];
-
-  const reviewCount = Number(profile.review_count) || 0;
-  const ratingVal = profile.rating !== null && profile.rating !== undefined ? Number(profile.rating) : null;
-  const totalSpentVal = Number(profile.total_spent) || 0;
-
-  const clientInfo: ClientInfo = {
-    id: row.client_id,
-    name: profile.full_name || 'Client',
-    companyName: company?.name || undefined,
-    location: company?.location || 'Remote / Worldwide',
-    rating: reviewCount > 0 && ratingVal !== null ? ratingVal : null,
-    reviewCount,
-    totalSpent: totalSpentVal,
-    paymentVerified: totalSpentVal > 0,
-    memberSince: profile.created_at
-      ? new Date(profile.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
-      : 'Recent Member',
-    hireRate: null,
-    openJobsCount: null,
-  };
-
-  const projectType = row.project_type as ProjectType;
-
-  return {
-    id: row.id,
-    title: row.title,
-    category: categoryName,
-    description: row.description,
-    responsibilities: row.responsibilities || [],
-    deliverables: row.deliverables || [],
-    projectType,
-    budget: {
-      type: projectType,
-      fixedAmount: projectType === 'fixed' ? Number(row.budget_min) : undefined,
-      hourlyMin: projectType === 'hourly' ? Number(row.budget_min) : undefined,
-      hourlyMax: projectType === 'hourly' ? Number(row.budget_max) : undefined,
-    },
-    experienceLevel: row.experience_level as ExperienceLevel,
-    duration: row.duration as ProjectDuration,
-    skills: skillsList,
-    client: clientInfo,
-    postedAt: row.created_at
-      ? formatTimeAgo(new Date(row.created_at))
-      : 'Recently',
-    proposalCount: Number(row.proposals_count) || 0,
-    interviewingCount: 0,
-    invitesCount: 0,
-    isFeatured: Boolean(row.is_featured),
-  };
-}
-
 /**
  * Server action to format a Supabase job row into the frontend Job interface.
  */
@@ -174,269 +40,22 @@ export async function formatJobForFrontend(row: SupabaseJobRow): Promise<Job> {
   return mapSupabaseJobToFrontend(row);
 }
 
-function formatTimeAgo(date: Date): string {
-  const now = new Date();
-  const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000);
-  if (diffSec < 60) return 'Just now';
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
-}
-
 /**
  * Fetch jobs with search, filtering, and pagination.
  * Queries Supabase `jobs` table with fallbacks for local/pre-migration states.
  */
 export async function getJobs(filters: GetJobsFilters = {}): Promise<GetJobsResult> {
-  const page = Math.max(1, filters.page || 1);
-  const limit = Math.min(50, Math.max(1, filters.limit || 20));
-  const offset = (page - 1) * limit;
-
-  try {
-    const supabase = await createClient();
-
-    let query = supabase
-      .from('jobs')
-      .select(
-        `
-        id,
-        client_id,
-        company_id,
-        category_id,
-        title,
-        description,
-        project_type,
-        budget_min,
-        budget_max,
-        experience_level,
-        duration,
-        status,
-        proposals_count,
-        is_featured,
-        created_at,
-        updated_at,
-        profiles!client_id (id, full_name, avatar_url, rating, review_count, total_spent, created_at),
-        companies (id, name, location),
-        categories (id, name, slug),
-        job_skills (skills (id, name, slug))
-      `,
-        { count: 'exact' }
-      )
-      .eq('status', 'published');
-
-    // Keyword search on title/description
-    if (filters.query && filters.query.trim()) {
-      const q = filters.query.trim();
-      query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%`);
-    }
-
-    // Category filter
-    if (filters.category && filters.category !== 'all') {
-      const { data: catRecord } = await supabase
-        .from('categories')
-        .select('id')
-        .or(`name.eq."${filters.category}",slug.eq."${filters.category}"`)
-        .maybeSingle();
-
-      if (catRecord) {
-        query = query.eq('category_id', catRecord.id);
-      }
-    }
-
-    // Project type filter
-    if (filters.projectType && filters.projectType !== 'all') {
-      query = query.eq('project_type', filters.projectType);
-    }
-
-    // Experience level filter
-    if (filters.experienceLevel && filters.experienceLevel !== 'all') {
-      query = query.eq('experience_level', filters.experienceLevel);
-    }
-
-    // Minimum budget filter
-    if (filters.minBudget && filters.minBudget > 0) {
-      query = query.gte('budget_min', filters.minBudget);
-    }
-
-    // Sorting
-    if (filters.sortBy === 'budget_high') {
-      query = query.order('budget_min', { ascending: false });
-    } else if (filters.sortBy === 'proposals_low') {
-      query = query.order('proposals_count', { ascending: true });
-    } else {
-      query = query.order('created_at', { ascending: false });
-    }
-
-    // Pagination
-    query = query.range(offset, offset + limit - 1);
-
-    const { data, count, error } = await query;
-
-    if (error) {
-      // Table may not exist yet if migrations haven't run on the remote instance
-      return getFilteredFallbackJobs(filters, page, limit);
-    }
-
-    if (data) {
-      // Database query executed successfully. Return genuine live records (empty or populated)
-      const mappedJobs = (data as unknown as SupabaseJobRow[]).map(mapSupabaseJobToFrontend);
-      return {
-        jobs: mappedJobs,
-        total: count ?? mappedJobs.length,
-        source: 'supabase',
-        page,
-        limit,
-      };
-    }
-
-    return getFilteredFallbackJobs(filters, page, limit);
-  } catch {
-    return getFilteredFallbackJobs(filters, page, limit);
-  }
-}
-
-function getFilteredFallbackJobs(filters: GetJobsFilters, page: number, limit: number): GetJobsResult {
-  let list = [...INITIAL_JOBS];
-
-  if (filters.query && filters.query.trim()) {
-    const q = filters.query.toLowerCase().trim();
-    list = list.filter(
-      (j) =>
-        j.title.toLowerCase().includes(q) ||
-        j.description.toLowerCase().includes(q) ||
-        j.skills.some((s) => s.toLowerCase().includes(q))
-    );
-  }
-
-  if (filters.category && filters.category !== 'all') {
-    list = list.filter((j) => j.category === filters.category);
-  }
-
-  if (filters.projectType && filters.projectType !== 'all') {
-    list = list.filter((j) => j.projectType === filters.projectType);
-  }
-
-  if (filters.experienceLevel && filters.experienceLevel !== 'all') {
-    list = list.filter((j) => j.experienceLevel === filters.experienceLevel);
-  }
-
-  if (filters.minBudget && filters.minBudget > 0) {
-    list = list.filter((j) => {
-      const b = j.budget.type === 'fixed' ? j.budget.fixedAmount || 0 : j.budget.hourlyMax || 0;
-      return b >= (filters.minBudget || 0);
-    });
-  }
-
-  if (filters.sortBy === 'budget_high') {
-    list.sort((a, b) => {
-      const valA = a.budget.type === 'fixed' ? a.budget.fixedAmount || 0 : (a.budget.hourlyMax || 0) * 40;
-      const valB = b.budget.type === 'fixed' ? b.budget.fixedAmount || 0 : (b.budget.hourlyMax || 0) * 40;
-      return valB - valA;
-    });
-  } else if (filters.sortBy === 'proposals_low') {
-    list.sort((a, b) => a.proposalCount - b.proposalCount);
-  }
-
-  const total = list.length;
-  const paginated = list.slice((page - 1) * limit, page * limit);
-
-  return {
-    jobs: paginated,
-    total,
-    source: 'fallback',
-    page,
-    limit,
-  };
+  const supabase = await createClient();
+  return searchJobsWithClient(supabase, filters, { allowFallback: true });
 }
 
 /**
  * Fetch a single job by its ID.
  */
 export async function getJobById(id: string): Promise<{ job: Job | null; source: 'supabase' | 'fallback' }> {
-  try {
-    const supabase = await createClient();
-
-    const { data, error } = await supabase
-      .from('jobs')
-      .select(
-        `
-        id,
-        client_id,
-        company_id,
-        category_id,
-        title,
-        description,
-        project_type,
-        budget_min,
-        budget_max,
-        experience_level,
-        duration,
-        status,
-        proposals_count,
-        is_featured,
-        created_at,
-        updated_at,
-        profiles!client_id (id, full_name, avatar_url, rating, review_count, total_spent, created_at),
-        companies (id, name, location),
-        categories (id, name, slug),
-        job_skills (skills (id, name, slug))
-      `
-      )
-      .eq('id', id)
-      .maybeSingle();
-
-    if (!error && data) {
-      let proposalsCount = Number(data.proposals_count) || 0;
-      let interviewingCount = 0;
-
-      try {
-        const [pCountRes, iCountRes] = await Promise.all([
-          supabase
-            .from('proposals')
-            .select('id', { count: 'exact', head: true })
-            .eq('job_id', id),
-          supabase
-            .from('proposals')
-            .select('id', { count: 'exact', head: true })
-            .eq('job_id', id)
-            .eq('status', 'interviewing'),
-        ]);
-
-        if (pCountRes.count !== null && pCountRes.count !== undefined) {
-          proposalsCount = pCountRes.count;
-        }
-        if (iCountRes.count !== null && iCountRes.count !== undefined) {
-          interviewingCount = iCountRes.count;
-        }
-      } catch {
-        // Non-blocking query
-      }
-
-      const mappedJob = mapSupabaseJobToFrontend(data as unknown as SupabaseJobRow);
-      mappedJob.proposalCount = proposalsCount;
-      mappedJob.interviewingCount = interviewingCount;
-      mappedJob.invitesCount = 0;
-
-      return { job: mappedJob, source: 'supabase' };
-    }
-
-    if (!error && !data) {
-      // Record does not exist in database. Only match demo fallback if ID explicitly matches mock dataset
-      const fallback = INITIAL_JOBS.find((j) => j.id === id);
-      if (fallback) {
-        return { job: fallback, source: 'fallback' };
-      }
-      return { job: null, source: 'supabase' };
-    }
-  } catch {
-    // Continue to fallback
-  }
-
-  const fallback = INITIAL_JOBS.find((j) => j.id === id) || null;
-  return { job: fallback, source: 'fallback' };
+  const supabase = await createClient();
+  const result = await getJobByIdWithClient(supabase, id, { allowFallback: true });
+  return { job: result.job, source: result.source };
 }
 
 /**

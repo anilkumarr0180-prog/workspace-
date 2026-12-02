@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { ProjectType, ContractStatus, TimesheetStatus } from '@/lib/types';
+import { getPublicProfilesMap } from '@/lib/domain/public-profiles';
 
 export interface ClientReportContractSummary {
   id: string;
@@ -190,8 +191,7 @@ export async function getClientReportsData(): Promise<ClientReportsData> {
         weekly_hour_limit,
         freelancer_id,
         created_at,
-        jobs (id, title),
-        profiles!freelancer_id (id, full_name, username, avatar_url)
+        jobs (id, title)
       `)
       .eq('client_id', user.id)
       .order('created_at', { ascending: false });
@@ -212,8 +212,7 @@ export async function getClientReportsData(): Promise<ClientReportsData> {
         total_amount,
         status,
         updated_at,
-        contracts (id, title, hourly_rate),
-        profiles!freelancer_id (id, full_name, username)
+        contracts (id, title, hourly_rate)
       `)
       .eq('client_id', user.id)
       .order('week_start_date', { ascending: false });
@@ -235,8 +234,7 @@ export async function getClientReportsData(): Promise<ClientReportsData> {
         duration_minutes,
         memo,
         source,
-        contracts!contract_id (id, title),
-        profiles!freelancer_id (id, full_name, username)
+        contracts!contract_id (id, title)
       `)
       .order('start_time', { ascending: false })
       .limit(50);
@@ -245,18 +243,25 @@ export async function getClientReportsData(): Promise<ClientReportsData> {
       throw new Error(`Failed to fetch time entries: ${entriesError.message}`);
     }
 
+    const freelancerProfiles = await getPublicProfilesMap(supabase, [
+      ...((rawContracts as unknown as RawContract[]) || []).map((c) => c.freelancer_id),
+      ...((rawTimesheets as unknown as RawTimesheet[]) || []).map((t) => t.freelancer_id),
+      ...((rawEntries as unknown as RawTimeEntry[]) || []).map((e) => e.freelancer_id),
+    ]);
+
     // Map Timesheets
     const timesheets: ClientReportTimesheet[] = ((rawTimesheets as unknown as RawTimesheet[]) || []).map((row) => {
       const contractObj = Array.isArray(row.contracts) ? row.contracts[0] : row.contracts;
       const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+      const pub = freelancerProfiles.get(row.freelancer_id);
       const totalMinutes = row.total_minutes || 0;
 
       return {
         id: row.id,
         contractId: row.contract_id,
         contractTitle: contractObj?.title || 'Contract Deliverable',
-        freelancerName: profileObj?.full_name || 'Freelancer',
-        freelancerUsername: profileObj?.username || '',
+        freelancerName: pub?.fullName || profileObj?.full_name || 'Freelancer',
+        freelancerUsername: pub?.username || profileObj?.username || '',
         weekStartDate: row.week_start_date,
         totalMinutes,
         totalHours: Math.round((totalMinutes / 60) * 10) / 10,
@@ -270,12 +275,13 @@ export async function getClientReportsData(): Promise<ClientReportsData> {
     const recentEntries: ClientReportTimeEntry[] = ((rawEntries as unknown as RawTimeEntry[]) || []).map((row) => {
       const contractObj = Array.isArray(row.contracts) ? row.contracts[0] : row.contracts;
       const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+      const pub = freelancerProfiles.get(row.freelancer_id);
 
       return {
         id: row.id,
         contractId: row.contract_id,
         contractTitle: contractObj?.title || 'Contract Deliverable',
-        freelancerName: profileObj?.full_name || 'Freelancer',
+        freelancerName: pub?.fullName || profileObj?.full_name || 'Freelancer',
         startTime: row.start_time,
         endTime: row.end_time,
         durationMinutes: row.duration_minutes || 0,
@@ -332,6 +338,7 @@ export async function getClientReportsData(): Promise<ClientReportsData> {
     const contracts: ClientReportContractSummary[] = ((rawContracts as unknown as RawContract[]) || []).map((row) => {
       const jobObj = Array.isArray(row.jobs) ? row.jobs[0] : row.jobs;
       const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+      const pub = freelancerProfiles.get(row.freelancer_id);
       const totals = contractTimesheetTotals.get(row.id) || { minutes: 0, amount: 0 };
       const mTotals = contractMilestoneTotals.get(row.id) || { released: 0, escrow: 0 };
 
@@ -365,9 +372,9 @@ export async function getClientReportsData(): Promise<ClientReportsData> {
         weeklyHourLimit: row.weekly_hour_limit ? Number(row.weekly_hour_limit) : null,
         freelancer: {
           id: row.freelancer_id,
-          fullName: profileObj?.full_name || 'Freelancer',
-          username: profileObj?.username || '',
-          avatarUrl: profileObj?.avatar_url || null,
+          fullName: pub?.fullName || profileObj?.full_name || 'Freelancer',
+          username: pub?.username || profileObj?.username || '',
+          avatarUrl: pub?.avatarUrl ?? profileObj?.avatar_url ?? null,
         },
         jobTitle: jobObj?.title || row.title,
         createdAt: row.created_at,

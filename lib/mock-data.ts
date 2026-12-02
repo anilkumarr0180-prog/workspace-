@@ -1,4 +1,4 @@
-import { Job, Freelancer, ProposalSubmission } from './types';
+import type { Job, Freelancer, ProposalSubmission } from './types';
 
 export interface CategoryInfo {
   id: string;

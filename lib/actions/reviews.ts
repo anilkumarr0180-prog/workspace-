@@ -8,6 +8,7 @@ import {
   ContractReviewDisplay,
 } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
+import { getPublicProfilesMap } from '@/lib/domain/public-profiles';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -228,11 +229,16 @@ export async function getContractReviewsStatus(
         // Query author of this review
         const { data: revRow } = await supabase
           .from('contract_reviews')
-          .select('reviewer:profiles!reviewer_id(full_name, avatar_url)')
+          .select('reviewer_id')
           .eq('id', payload.other_review.id)
           .maybeSingle();
 
-        const reviewerProfile = revRow?.reviewer as { full_name?: string; avatar_url?: string } | null;
+        const reviewerProfiles = await getPublicProfilesMap(supabase, [
+          revRow?.reviewer_id,
+        ]);
+        const reviewerProfile = revRow?.reviewer_id
+          ? reviewerProfiles.get(revRow.reviewer_id)
+          : undefined;
 
         enhancedOtherReview = {
           id: payload.other_review.id,
@@ -242,8 +248,8 @@ export async function getContractReviewsStatus(
           endReason: payload.other_review.end_reason,
           isPublic: true,
           createdAt: payload.other_review.created_at,
-          reviewerName: reviewerProfile?.full_name || 'Client',
-          reviewerAvatar: reviewerProfile?.avatar_url,
+          reviewerName: reviewerProfile?.fullName || 'Client',
+          reviewerAvatar: reviewerProfile?.avatarUrl ?? undefined,
         };
       } else {
         enhancedOtherReview = {
@@ -283,6 +289,7 @@ export async function getFreelancerPublicReviews(
       .from('contract_reviews')
       .select(`
         id,
+        reviewer_id,
         rating,
         feedback_text,
         scores,
@@ -292,10 +299,6 @@ export async function getFreelancerPublicReviews(
           contract_type,
           fixed_price,
           hourly_rate
-        ),
-        reviewer:profiles!reviewer_id (
-          full_name,
-          avatar_url
         )
       `)
       .eq('reviewee_id', freelancerId.trim())
@@ -308,6 +311,7 @@ export async function getFreelancerPublicReviews(
 
     interface SupabaseReviewJoinRow {
       id: string;
+      reviewer_id: string;
       rating: number;
       feedback_text: string;
       scores: Record<string, number>;
@@ -332,9 +336,16 @@ export async function getFreelancerPublicReviews(
       }> | null;
     }
 
-    const items: PublicFreelancerReviewItem[] = (data || []).map((row: SupabaseReviewJoinRow) => {
+    const reviewRows = (data as unknown as SupabaseReviewJoinRow[]) || [];
+    const reviewerProfiles = await getPublicProfilesMap(
+      supabase,
+      reviewRows.map((r) => r.reviewer_id)
+    );
+
+    const items: PublicFreelancerReviewItem[] = reviewRows.map((row: SupabaseReviewJoinRow) => {
       const cObj = Array.isArray(row.contracts) ? row.contracts[0] : row.contracts;
       const rObj = Array.isArray(row.reviewer) ? row.reviewer[0] : row.reviewer;
+      const rPub = reviewerProfiles.get(row.reviewer_id);
 
       let earningsText = '';
       if (cObj?.contract_type === 'fixed' && cObj?.fixed_price) {
@@ -351,8 +362,8 @@ export async function getFreelancerPublicReviews(
         createdAt: row.created_at,
         contractTitle: cObj?.title || 'Contract',
         contractType: cObj?.contract_type || 'fixed',
-        clientName: rObj?.full_name || 'Client',
-        clientAvatar: rObj?.avatar_url,
+        clientName: rPub?.fullName || rObj?.full_name || 'Client',
+        clientAvatar: rPub?.avatarUrl ?? rObj?.avatar_url ?? undefined,
         earningsText,
       };
     });

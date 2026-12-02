@@ -269,14 +269,17 @@ export default function FeaturedFreelancers({ className = '' }: FeaturedFreelanc
                       <span className="text-slate-500 font-medium">New Talent</span>
                     )}
 
-                    {freelancer.totalEarnings > 0 && (
+                    {(freelancer.earningsTier && freelancer.earningsTier !== '$0') || freelancer.totalEarnings > 0 ? (
                       <span className="inline-flex items-center gap-2 text-slate-600">
                         <span>•</span>
                         <span>
-                          Earned: <strong className="text-slate-900">${freelancer.totalEarnings.toLocaleString()}</strong>
+                          Earned:{' '}
+                          <strong className="text-slate-900">
+                            {freelancer.earningsTier || `$${freelancer.totalEarnings.toLocaleString()}`}
+                          </strong>
                         </span>
                       </span>
-                    )}
+                    ) : null}
                   </div>
 
                   {/* Bio snippet (Only displayed if present in database) */}

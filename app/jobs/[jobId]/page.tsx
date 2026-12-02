@@ -505,10 +505,14 @@ function JobDetailContent() {
                 <DollarSign className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                 <div>
                   <span className="font-bold text-slate-900">
-                    ${job.client.totalSpent.toLocaleString()} total spent
+                    {job.client.spendTier
+                      ? `${job.client.spendTier} total spent`
+                      : `$${(job.client.totalSpent ?? 0).toLocaleString()} total spent`}
                   </span>
                   <p className="text-[11px] text-slate-400">
-                    {job.client.totalSpent > 0 ? 'Verified marketplace spend' : 'No prior spend recorded'}
+                    {job.client.paymentVerified || (job.client.totalSpent ?? 0) > 0
+                      ? 'Verified marketplace spend'
+                      : 'No prior spend recorded'}
                   </p>
                 </div>
               </div>

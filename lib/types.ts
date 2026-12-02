@@ -9,7 +9,8 @@ export interface ClientInfo {
   location: string;
   rating: number | null;
   reviewCount: number;
-  totalSpent: number;
+  totalSpent?: number;
+  spendTier?: string | null;
   paymentVerified: boolean;
   memberSince: string;
   hireRate: number | null; // e.g. 85 for 85%, or null if unavailable
@@ -92,6 +93,7 @@ export interface Freelancer {
   location: string;
   localTime: string;
   totalEarnings: string;
+  earningsTier?: string | null;
   hoursWorked: number;
   completedJobsCount: number;
   primaryCategory: string;
@@ -162,6 +164,7 @@ export interface PublicFreelancer {
   rating: number;
   reviewCount: number;
   totalEarnings: number;
+  earningsTier?: string | null;
   skills: TaxonomySkill[];
   createdAt: string;
 }

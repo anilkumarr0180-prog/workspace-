@@ -151,11 +151,15 @@ export default function JobCard({ job, compact = false }: JobCardProps) {
             <span className="text-slate-400">No reviews yet</span>
           )}
 
-          {job.client.totalSpent > 0 ? (
+          {job.client.spendTier ? (
             <span className="text-slate-400 font-medium">
-              {job.client.totalSpent >= 1000
-                ? `$${(job.client.totalSpent / 1000).toFixed(0)}k+ spent`
-                : `$${job.client.totalSpent.toFixed(0)} spent`}
+              {job.client.spendTier} spent
+            </span>
+          ) : (job.client.totalSpent ?? 0) > 0 ? (
+            <span className="text-slate-400 font-medium">
+              {(job.client.totalSpent ?? 0) >= 1000
+                ? `$${((job.client.totalSpent ?? 0) / 1000).toFixed(0)}k+ spent`
+                : `$${(job.client.totalSpent ?? 0).toFixed(0)} spent`}
             </span>
           ) : (
             <span className="text-slate-400 font-medium">$0 spent</span>
