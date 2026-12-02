@@ -94,8 +94,21 @@ export async function proxy(request: NextRequest) {
       request.nextUrl.searchParams.has('error_description');
 
     if ((pathname === '/login' && !hasAuthError) || pathname === '/') {
-      const targetDashboard = role === 'client' ? '/client' : '/freelancer';
-      const redirectResponse = NextResponse.redirect(new URL(targetDashboard, request.url));
+      const redirectParam = request.nextUrl.searchParams.get('redirect');
+      const isSafeRedirect =
+        pathname === '/login' &&
+        redirectParam &&
+        redirectParam.startsWith('/') &&
+        !redirectParam.startsWith('//') &&
+        !redirectParam.startsWith('/login') &&
+        redirectParam !== '/';
+
+      const targetPath = isSafeRedirect
+        ? redirectParam
+        : role === 'client'
+        ? '/client'
+        : '/freelancer';
+      const redirectResponse = NextResponse.redirect(new URL(targetPath, request.url));
       copyCookies(supabaseResponse, redirectResponse);
       return redirectResponse;
     }
