@@ -1454,6 +1454,18 @@ export default function Navbar() {
                         </button>
 
                         <NextLink
+                          href="/settings/ai-connections"
+                          onClick={() => setProfileMenuOpen(false)}
+                          className="flex items-center justify-between px-3 py-2 rounded-xl text-slate-200 hover:text-white hover:bg-slate-800/80 transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <Sparkles className="w-4 h-4 text-emerald-400" />
+                            <span>AI Connections</span>
+                          </div>
+                          <span className="text-[11px] text-slate-400">MCP</span>
+                        </NextLink>
+
+                        <NextLink
                           href="/saved"
                           onClick={() => setProfileMenuOpen(false)}
                           className="flex items-center justify-between px-3 py-2 rounded-xl text-slate-200 hover:text-white hover:bg-slate-800/80 transition-colors"
