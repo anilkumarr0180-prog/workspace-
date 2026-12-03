@@ -11,6 +11,7 @@ import {
   EditableProfileData,
 } from '@/lib/actions/profile';
 import AvatarUploader from '@/components/profile/avatar-uploader';
+import SettingsNav from '@/components/settings/settings-nav';
 import {
   User,
   Briefcase,
@@ -203,6 +204,8 @@ export default function ProfileSettingsPage() {
           <span>Back to dashboard</span>
         </Link>
       </div>
+
+      <SettingsNav />
 
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-200">
