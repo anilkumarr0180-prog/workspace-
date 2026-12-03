@@ -30,6 +30,8 @@ export interface WebMcpHandlerDeps {
     path: string;
     statusCode: number;
     durationMs: number;
+    authReason?: string;
+    hasAuthHeader?: boolean;
   }) => void;
 }
 
@@ -204,6 +206,8 @@ export function createWebMcpHandler(deps: WebMcpHandlerDeps) {
         path: pathname,
         statusCode: 401,
         durationMs: Date.now() - startedAt,
+        authReason: authResult.reason,
+        hasAuthHeader: req.headers.has('authorization'),
       });
       return jsonResponse(
         401,

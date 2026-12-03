@@ -102,11 +102,13 @@ async function parseMcpResponseJson(res: Response) {
 }
 
 test('Web MCP Handler: health, PRM metadata, Host/Origin validation, and 401 challenge', async () => {
+  const auditLogs: Array<Record<string, unknown>> = [];
   const handler = createWebMcpHandler({
     config: TEST_CONFIG,
     supabaseFactory: {
       createUserScopedClient: (token) => makeFakeUserScopedSupabase(token),
     },
+    onAuditLog: (entry) => auditLogs.push(entry as unknown as Record<string, unknown>),
   });
 
   const healthRes = await handler(
@@ -162,6 +164,24 @@ test('Web MCP Handler: health, PRM metadata, Host/Origin validation, and 401 cha
     unauthRes.headers.get('www-authenticate') || '',
     /Bearer resource_metadata="https:\/\/workspace\.example\.com\/\.well-known\/oauth-protected-resource"/
   );
+  assert.equal(auditLogs.length, 1);
+  assert.equal(auditLogs[0].authReason, 'missing_bearer_header');
+  assert.equal(auditLogs[0].hasAuthHeader, false);
+  assert.equal('email' in auditLogs[0], false);
+
+  const lowerBearerRes = await handler(
+    new Request('https://workspace.example.com/mcp', {
+      method: 'POST',
+      headers: {
+        host: 'workspace.example.com',
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: 'bearer valid-token-alice',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    })
+  );
+  assert.equal(lowerBearerRes.status, 200);
 });
 
 test('Web MCP Handler: initialize, tools/list (5 tools), tools/call, and rate limiting', async () => {

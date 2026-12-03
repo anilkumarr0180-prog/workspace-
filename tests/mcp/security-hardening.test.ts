@@ -132,6 +132,30 @@ test('Token Lifecycle: rejects expired, wrong-issuer, wrong-audience, and revoke
   });
   const issRes = await authenticateBearerRequest(`Bearer ${badIssJwt}`, cfg, factory);
   assert.equal(issRes.ok, false);
+  if (!issRes.ok) assert.equal(issRes.reason, 'invalid_issuer');
+
+  // 2b. Missing issuer rejected when expectedIssuer is configured
+  const missingIssJwt = makeFakeJwt({
+    sub: 'user-1',
+    exp: nowSec + 300,
+    aud: 'https://mcp.workspace.example',
+  });
+  const missingIssRes = await authenticateBearerRequest(`Bearer ${missingIssJwt}`, cfg, factory);
+  assert.equal(missingIssRes.ok, false);
+  assert.equal(getUserCalled, false);
+  if (!missingIssRes.ok) assert.equal(missingIssRes.reason, 'invalid_issuer');
+
+  // 2c. Non-string issuer rejected when expectedIssuer is configured
+  const nonStringIssJwt = makeFakeJwt({
+    sub: 'user-1',
+    exp: nowSec + 300,
+    iss: 12345,
+    aud: 'https://mcp.workspace.example',
+  });
+  const nonStringIssRes = await authenticateBearerRequest(`Bearer ${nonStringIssJwt}`, cfg, factory);
+  assert.equal(nonStringIssRes.ok, false);
+  assert.equal(getUserCalled, false);
+  if (!nonStringIssRes.ok) assert.equal(nonStringIssRes.reason, 'invalid_issuer');
 
   // 3. Wrong audience rejected
   const badAudJwt = makeFakeJwt({
