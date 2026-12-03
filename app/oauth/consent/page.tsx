@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { connection } from 'next/server';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 import AuthHeader from '@/components/auth/auth-header';
@@ -48,6 +49,7 @@ async function ConsentContent({
 }: {
   searchParams: Promise<{ authorization_id?: string | string[] }>;
 }) {
+  await connection();
   const params = await searchParams;
   const rawAuthId = params?.authorization_id;
   const authorizationId =

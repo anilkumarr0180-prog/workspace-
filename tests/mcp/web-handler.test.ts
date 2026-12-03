@@ -102,11 +102,13 @@ async function parseMcpResponseJson(res: Response) {
 }
 
 test('Web MCP Handler: health, PRM metadata, Host/Origin validation, and 401 challenge', async () => {
+  const auditLogs: Array<Record<string, unknown>> = [];
   const handler = createWebMcpHandler({
     config: TEST_CONFIG,
     supabaseFactory: {
       createUserScopedClient: (token) => makeFakeUserScopedSupabase(token),
     },
+    onAuditLog: (entry) => auditLogs.push(entry as unknown as Record<string, unknown>),
   });
 
   const healthRes = await handler(
@@ -162,6 +164,48 @@ test('Web MCP Handler: health, PRM metadata, Host/Origin validation, and 401 cha
     unauthRes.headers.get('www-authenticate') || '',
     /Bearer resource_metadata="https:\/\/workspace\.example\.com\/\.well-known\/oauth-protected-resource"/
   );
+  assert.equal(auditLogs.length, 1);
+  assert.equal(auditLogs[0].authReason, 'missing_bearer_header');
+  assert.equal(auditLogs[0].hasAuthHeader, false);
+  assert.equal('email' in auditLogs[0], false);
+
+  const lowerBearerRes = await handler(
+    new Request('https://workspace.example.com/mcp', {
+      method: 'POST',
+      headers: {
+        host: 'workspace.example.com',
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: 'bearer valid-token-alice',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    })
+  );
+  assert.equal(lowerBearerRes.status, 200);
+
+  const optionsOk = await handler(
+    new Request('https://workspace.example.com/mcp', {
+      method: 'OPTIONS',
+      headers: {
+        host: 'workspace.example.com',
+        origin: 'http://localhost:6274',
+      },
+    })
+  );
+  assert.equal(optionsOk.status, 204);
+  assert.equal(optionsOk.headers.get('access-control-allow-origin'), 'http://localhost:6274');
+  assert.match(optionsOk.headers.get('access-control-expose-headers') || '', /WWW-Authenticate/);
+
+  const optionsBad = await handler(
+    new Request('https://workspace.example.com/mcp', {
+      method: 'OPTIONS',
+      headers: {
+        host: 'workspace.example.com',
+        origin: 'https://evil.example.com',
+      },
+    })
+  );
+  assert.equal(optionsBad.status, 403);
 });
 
 test('Web MCP Handler: initialize, tools/list (5 tools), tools/call, and rate limiting', async () => {

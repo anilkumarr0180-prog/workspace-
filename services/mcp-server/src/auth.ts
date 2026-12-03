@@ -10,9 +10,23 @@ export interface AuthenticatedMcpContext {
   supabase: SupabaseClient;
 }
 
+export type AuthFailureReason =
+  | 'missing_bearer_header'
+  | 'empty_bearer_token'
+  | 'token_expired'
+  | 'invalid_issuer'
+  | 'invalid_audience'
+  | 'supabase_user_verification_failed';
+
 export type AuthResult =
   | { ok: true; context: AuthenticatedMcpContext }
-  | { ok: false; status: 401; error: string; wwwAuthenticate: string };
+  | {
+      ok: false;
+      status: 401;
+      error: string;
+      reason: AuthFailureReason;
+      wwwAuthenticate: string;
+    };
 
 export interface SupabaseAuthFactory {
   createUserScopedClient: (accessToken: string) => SupabaseClient;
@@ -61,17 +75,23 @@ function decodeJwtClaims(token: string): JwtClaims | null {
   }
 }
 
-function validateJwtClaims(claims: JwtClaims, config: McpServerConfig): string | null {
+function validateJwtClaims(
+  claims: JwtClaims,
+  config: McpServerConfig
+): { error: string; reason: AuthFailureReason } | null {
   const nowSeconds = Math.floor(Date.now() / 1000);
 
   if (typeof claims.exp === 'number' && claims.exp <= nowSeconds) {
-    return 'Access token has expired.';
+    return { error: 'Access token has expired.', reason: 'token_expired' };
   }
 
-  if (typeof claims.iss === 'string') {
-    const normalizedIss = claims.iss.replace(/\/+$/, '');
+  if (config.expectedIssuer) {
+    if (typeof claims.iss !== 'string' || claims.iss.trim() === '') {
+      return { error: 'Missing or invalid token issuer.', reason: 'invalid_issuer' };
+    }
+    const normalizedIss = claims.iss.trim().replace(/\/+$/, '');
     if (normalizedIss !== config.expectedIssuer) {
-      return 'Invalid token issuer.';
+      return { error: 'Invalid token issuer.', reason: 'invalid_issuer' };
     }
   }
 
@@ -82,7 +102,10 @@ function validateJwtClaims(claims: JwtClaims, config: McpServerConfig): string |
         ? aud === config.expectedAudience
         : Array.isArray(aud) && aud.includes(config.expectedAudience);
     if (!matches) {
-      return 'Token audience does not match this MCP resource.';
+      return {
+        error: 'Token audience does not match this MCP resource.',
+        reason: 'invalid_audience',
+      };
     }
   }
 
@@ -120,34 +143,38 @@ export async function authenticateBearerRequest(
 ): Promise<AuthResult> {
   const requestId = randomUUID();
 
-  if (!authorizationHeader || !authorizationHeader.startsWith('Bearer ')) {
+  const bearerMatch = authorizationHeader?.match(/^Bearer\s+(.*)$/i);
+  if (!bearerMatch) {
     return {
       ok: false,
       status: 401,
       error: 'Missing or invalid Authorization Bearer token.',
+      reason: 'missing_bearer_header',
       wwwAuthenticate: buildWwwAuthenticateHeader(config),
     };
   }
 
-  const accessToken = authorizationHeader.slice('Bearer '.length).trim();
+  const accessToken = bearerMatch[1].trim();
   if (!accessToken) {
     return {
       ok: false,
       status: 401,
       error: 'Empty Bearer token.',
+      reason: 'empty_bearer_token',
       wwwAuthenticate: buildWwwAuthenticateHeader(config, 'Empty Bearer token'),
     };
   }
 
   const claims = decodeJwtClaims(accessToken);
   if (claims) {
-    const claimError = validateJwtClaims(claims, config);
-    if (claimError) {
+    const claimFailure = validateJwtClaims(claims, config);
+    if (claimFailure) {
       return {
         ok: false,
         status: 401,
-        error: claimError,
-        wwwAuthenticate: buildWwwAuthenticateHeader(config, claimError),
+        error: claimFailure.error,
+        reason: claimFailure.reason,
+        wwwAuthenticate: buildWwwAuthenticateHeader(config, claimFailure.error),
       };
     }
   }
@@ -170,6 +197,7 @@ export async function authenticateBearerRequest(
       ok: false,
       status: 401,
       error: authError?.message || 'Invalid or expired access token.',
+      reason: 'supabase_user_verification_failed',
       wwwAuthenticate: buildWwwAuthenticateHeader(
         config,
         authError?.message || 'Invalid or expired access token'

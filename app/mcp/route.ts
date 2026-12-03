@@ -27,3 +27,7 @@ export async function POST(req: Request): Promise<Response> {
 export async function DELETE(req: Request): Promise<Response> {
   return getMcpHandler()(req);
 }
+
+export async function OPTIONS(req: Request): Promise<Response> {
+  return getMcpHandler()(req);
+}

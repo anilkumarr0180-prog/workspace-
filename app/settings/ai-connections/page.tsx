@@ -1,5 +1,6 @@
 import React, { Suspense } from 'react';
 import { redirect } from 'next/navigation';
+import { connection } from 'next/server';
 import { Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 import { getAiConnectionsState } from '@/lib/actions/ai-connections';
@@ -7,6 +8,7 @@ import SettingsNav from '@/components/settings/settings-nav';
 import AiConnectionsClient from '@/components/settings/ai-connections-client';
 
 async function AiConnectionsContent() {
+  await connection();
   const supabase = await createClient();
   const {
     data: { user },
