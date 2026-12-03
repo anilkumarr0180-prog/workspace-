@@ -14,3 +14,7 @@ function getMetadataHandler() {
 export async function GET(req: Request): Promise<Response> {
   return getMetadataHandler()(req);
 }
+
+export async function OPTIONS(req: Request): Promise<Response> {
+  return getMetadataHandler()(req);
+}

@@ -182,6 +182,30 @@ test('Web MCP Handler: health, PRM metadata, Host/Origin validation, and 401 cha
     })
   );
   assert.equal(lowerBearerRes.status, 200);
+
+  const optionsOk = await handler(
+    new Request('https://workspace.example.com/mcp', {
+      method: 'OPTIONS',
+      headers: {
+        host: 'workspace.example.com',
+        origin: 'http://localhost:6274',
+      },
+    })
+  );
+  assert.equal(optionsOk.status, 204);
+  assert.equal(optionsOk.headers.get('access-control-allow-origin'), 'http://localhost:6274');
+  assert.match(optionsOk.headers.get('access-control-expose-headers') || '', /WWW-Authenticate/);
+
+  const optionsBad = await handler(
+    new Request('https://workspace.example.com/mcp', {
+      method: 'OPTIONS',
+      headers: {
+        host: 'workspace.example.com',
+        origin: 'https://evil.example.com',
+      },
+    })
+  );
+  assert.equal(optionsBad.status, 403);
 });
 
 test('Web MCP Handler: initialize, tools/list (5 tools), tools/call, and rate limiting', async () => {

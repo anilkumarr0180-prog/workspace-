@@ -88,6 +88,32 @@ export function getWebClientIp(req: Request, trustProxy: boolean): string {
   return 'unknown';
 }
 
+function withCorsHeaders(
+  response: Response,
+  originHeader: string | null
+): Response {
+  if (!originHeader) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Origin', originHeader);
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  headers.set(
+    'Access-Control-Allow-Headers',
+    'Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID'
+  );
+  headers.set(
+    'Access-Control-Expose-Headers',
+    'WWW-Authenticate, Mcp-Session-Id'
+  );
+  headers.append('Vary', 'Origin');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 function attachStreamCleanup(response: Response, cleanup: () => void): Response {
   if (!response.body) {
     cleanup();
@@ -148,6 +174,7 @@ export function createWebMcpHandler(deps: WebMcpHandlerDeps) {
       return hostRejection;
     }
 
+    const originHeader = req.headers.get('origin');
     const originRejection = originValidationResponse(req, deps.config.allowedOrigins);
     if (originRejection) {
       return originRejection;
@@ -156,6 +183,14 @@ export function createWebMcpHandler(deps: WebMcpHandlerDeps) {
     const url = new URL(req.url, deps.config.publicUrl);
     const pathname = url.pathname;
     const method = (req.method || 'GET').toUpperCase();
+
+    if (method === 'OPTIONS') {
+      return withCorsHeaders(
+        new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } }),
+        originHeader
+      );
+    }
+
     const clientIp = getWebClientIp(req, deps.config.trustProxy);
 
     const ipRate = await rateLimitStore.consume(
@@ -168,26 +203,35 @@ export function createWebMcpHandler(deps: WebMcpHandlerDeps) {
     }
 
     if (method === 'GET' && pathname === '/health') {
-      return jsonResponse(200, {
-        status: 'ok',
-        service: 'workspace-mcp-server',
-        phase: 'phase-1-read-only',
-      });
+      return withCorsHeaders(
+        jsonResponse(200, {
+          status: 'ok',
+          service: 'workspace-mcp-server',
+          phase: 'phase-1-read-only',
+        }),
+        originHeader
+      );
     }
 
     if (method === 'GET' && pathname === '/.well-known/oauth-protected-resource') {
-      return jsonResponse(200, buildProtectedResourceMetadata(deps.config));
+      return withCorsHeaders(
+        jsonResponse(200, buildProtectedResourceMetadata(deps.config)),
+        originHeader
+      );
     }
 
     if (pathname !== '/mcp') {
-      return jsonResponse(404, { error: 'Not found' });
+      return withCorsHeaders(jsonResponse(404, { error: 'Not found' }), originHeader);
     }
 
     if (method !== 'POST' && method !== 'GET' && method !== 'DELETE') {
-      return jsonResponse(
-        405,
-        { error: 'Method not allowed' },
-        { Allow: 'GET, POST, DELETE' }
+      return withCorsHeaders(
+        jsonResponse(
+          405,
+          { error: 'Method not allowed' },
+          { Allow: 'GET, POST, DELETE, OPTIONS' }
+        ),
+        originHeader
       );
     }
 
@@ -209,10 +253,13 @@ export function createWebMcpHandler(deps: WebMcpHandlerDeps) {
         authReason: authResult.reason,
         hasAuthHeader: req.headers.has('authorization'),
       });
-      return jsonResponse(
-        401,
-        { error: 'unauthorized', error_description: authResult.error },
-        { 'WWW-Authenticate': authResult.wwwAuthenticate }
+      return withCorsHeaders(
+        jsonResponse(
+          401,
+          { error: 'unauthorized', error_description: authResult.error },
+          { 'WWW-Authenticate': authResult.wwwAuthenticate }
+        ),
+        originHeader
       );
     }
 
@@ -295,7 +342,7 @@ export function createWebMcpHandler(deps: WebMcpHandlerDeps) {
         durationMs: Date.now() - startedAt,
       });
 
-      return attachStreamCleanup(response, cleanup);
+      return withCorsHeaders(attachStreamCleanup(response, cleanup), originHeader);
     } catch (err) {
       cleanup();
       const message = err instanceof Error ? err.message : 'Internal MCP error';
