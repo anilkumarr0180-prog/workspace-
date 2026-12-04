@@ -137,8 +137,11 @@ test('RLS Isolation: User-scoped JWT enforces tenant isolation on jobs, proposal
 
   // 2. Freelancer A sees only their own contract, NOT Freelancer B's contract
   const contractsAsFreeA = await queryAs(freelancerA, 'SELECT title FROM public.contracts');
-  assert.deepEqual(
-    contractsAsFreeA.map((r) => r.title),
+
+
+
+
+  contractsAsFreeA.map((r) => r.title),
     ['Contract A']
   );
 

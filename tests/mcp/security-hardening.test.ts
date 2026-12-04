@@ -381,3 +381,70 @@ test('Trusted Proxy HTTP Rate Limit: isolates unauth IP buckets by X-Forwarded-F
     server.close();
   }
 });
+
+test('authenticateBearerRequest rejects OAuth JWTs issued before grant revocation and accepts newer ones', async () => {
+  const cfg = makeConfig();
+  const revokedAtSeconds = Math.floor(Date.now() / 1000) - 10;
+  const revokedAtIso = new Date(revokedAtSeconds * 1000).toISOString();
+
+  const makeFactory = () => ({
+    createUserScopedClient: () =>
+      ({
+        auth: {
+          getUser: async () => ({
+            data: { user: { id: 'user-1', email: 'test@example.com' } },
+            error: null,
+          }),
+        },
+        from: (table: string) => {
+          assert.equal(table, 'mcp_grant_revocations');
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { revoked_at: revokedAtIso },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        },
+      }) as unknown as SupabaseClient,
+  });
+
+  const staleToken = makeFakeJwt({
+    sub: 'user-1',
+    client_id: 'client-123',
+    iat: revokedAtSeconds - 5,
+    iss: cfg.expectedIssuer,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  });
+
+  const staleRes = await authenticateBearerRequest(
+    `Bearer ${staleToken}`,
+    cfg,
+    makeFactory()
+  );
+  assert.equal(staleRes.ok, false);
+  if (!staleRes.ok) {
+    assert.equal(staleRes.status, 401);
+    assert.equal(staleRes.reason, 'grant_revoked');
+  }
+
+  const freshToken = makeFakeJwt({
+    sub: 'user-1',
+    client_id: 'client-123',
+    iat: revokedAtSeconds + 5,
+    iss: cfg.expectedIssuer,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  });
+
+  const freshRes = await authenticateBearerRequest(
+    `Bearer ${freshToken}`,
+    cfg,
+    makeFactory()
+  );
+  assert.equal(freshRes.ok, true);
+});

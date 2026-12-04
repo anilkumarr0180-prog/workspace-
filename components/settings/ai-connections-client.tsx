@@ -119,14 +119,24 @@ export default function AiConnectionsClient({
     }
   }, []);
 
-  // Re-verify OAuth grants when user returns from ChatGPT tab
+  // Re-verify OAuth grants in real time while a connection flow is in progress
   useEffect(() => {
     if (!pendingFlow) return;
     const onFocus = () => {
       void refreshState();
     };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshState();
+      }
+    }, 4000);
+
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
+    };
   }, [pendingFlow, refreshState]);
 
   const effectiveStatus: AiConnectionStatus =
