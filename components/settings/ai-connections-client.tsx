@@ -154,9 +154,10 @@ export default function AiConnectionsClient({
   const handleConnectClick = () => {
     setSetupOpen(true);
     setActionError(null);
-    if (effectiveStatus === 'not_connected') {
+    if (effectiveStatus === 'not_connected' || effectiveStatus === 'pending') {
       setPendingFlow(true);
     }
+    window.open('https://chatgpt.com', '_blank', 'noopener,noreferrer');
   };
 
   const handleCopyEndpoint = async () => {
