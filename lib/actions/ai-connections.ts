@@ -123,5 +123,16 @@ export async function revokeAiConnectionGrant(
     };
   }
 
+  // Record revocation timestamp so already-issued stateless OAuth JWTs
+  // are rejected immediately by /mcp until the user re-authorizes.
+  await supabase.from('mcp_grant_revocations').upsert(
+    {
+      user_id: user.id,
+      client_id: cleanId,
+      revoked_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id,client_id' }
+  );
+
   return { success: true };
 }

@@ -16,7 +16,8 @@ export type AuthFailureReason =
   | 'token_expired'
   | 'invalid_issuer'
   | 'invalid_audience'
-  | 'supabase_user_verification_failed';
+  | 'supabase_user_verification_failed'
+  | 'grant_revoked';
 
 export type AuthResult =
   | { ok: true; context: AuthenticatedMcpContext }
@@ -34,6 +35,7 @@ export interface SupabaseAuthFactory {
 
 interface JwtClaims {
   sub?: unknown;
+  iat?: unknown;
   exp?: unknown;
   iss?: unknown;
   aud?: unknown;
@@ -205,13 +207,43 @@ export async function authenticateBearerRequest(
     };
   }
 
+  const clientId = typeof claims?.client_id === 'string' ? claims.client_id : null;
+
+  if (clientId && typeof (supabase as { from?: unknown }).from === 'function') {
+    const { data: revocation, error: revocationError } = await supabase
+      .from('mcp_grant_revocations')
+      .select('revoked_at')
+      .eq('user_id', user.id)
+      .eq('client_id', clientId)
+      .maybeSingle();
+
+    if (!revocationError && revocation?.revoked_at) {
+      const revokedAtSeconds = Math.floor(
+        new Date(revocation.revoked_at).getTime() / 1000
+      );
+      const issuedAtSeconds = typeof claims?.iat === 'number' ? claims.iat : 0;
+      if (issuedAtSeconds <= revokedAtSeconds) {
+        return {
+          ok: false,
+          status: 401,
+          error: 'OAuth access for this application has been revoked.',
+          reason: 'grant_revoked',
+          wwwAuthenticate: buildWwwAuthenticateHeader(
+            config,
+            'OAuth access for this application has been revoked'
+          ),
+        };
+      }
+    }
+  }
+
   return {
     ok: true,
     context: {
       requestId,
       userId: user.id,
       email: user.email ?? null,
-      clientId: typeof claims?.client_id === 'string' ? claims.client_id : null,
+      clientId,
       supabase,
     },
   };
