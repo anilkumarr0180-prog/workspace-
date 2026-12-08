@@ -270,11 +270,15 @@ test('Web MCP Handler: initialize, tools/list (5 tools), tools/call, and rate li
   const listJson = await parseMcpResponseJson(listRes);
   const toolNames = (listJson.result?.tools || []).map((t: { name: string }) => t.name).sort();
   assert.deepEqual(toolNames, [
+    'close_job',
+    'create_job',
     'get_job_details',
     'get_my_account',
     'get_my_contracts',
     'get_my_profile',
+    'list_my_jobs',
     'search_jobs',
+    'update_job',
   ]);
 
   const callRes = await handler(

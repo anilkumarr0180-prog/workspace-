@@ -18,6 +18,7 @@ import {
   type RateLimitStore,
 } from './rate-limit.ts';
 import { registerReadOnlyTools } from './tools/register-read-tools.ts';
+import { registerJobTools } from './tools/register-job-tools.ts';
 
 export function createWorkspaceMcpServer(ctx: AuthenticatedMcpContext): McpServer {
   const server = new McpServer({
@@ -26,6 +27,7 @@ export function createWorkspaceMcpServer(ctx: AuthenticatedMcpContext): McpServe
   });
 
   registerReadOnlyTools(server, ctx);
+  registerJobTools(server, ctx);
   return server;
 }
 

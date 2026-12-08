@@ -220,14 +220,26 @@ test('MCP Streamable HTTP Server: health, PRM, auth rejection, tool listing, and
     }>(listRes);
     const toolNames = listJson.result.tools.map((t) => t.name).sort();
     assert.deepEqual(toolNames, [
+      'close_job',
+      'create_job',
       'get_job_details',
       'get_my_account',
       'get_my_contracts',
       'get_my_profile',
+      'list_my_jobs',
+      'search_jobs',
+      'update_job',
+    ]);
+    const readOnlyNames = new Set([
+      'get_job_details',
+      'get_my_account',
+      'get_my_contracts',
+      'get_my_profile',
+      'list_my_jobs',
       'search_jobs',
     ]);
     for (const tool of listJson.result.tools) {
-      assert.equal(tool.annotations?.readOnlyHint, true);
+      assert.equal(tool.annotations?.readOnlyHint, readOnlyNames.has(tool.name));
     }
 
     // 6. Call get_my_account as Alice
