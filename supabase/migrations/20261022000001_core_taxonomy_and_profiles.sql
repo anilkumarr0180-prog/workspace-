@@ -1,3 +1,4 @@
+
 -- Migration: 20261022000001_core_taxonomy_and_profiles.sql
 -- Description: Core schema extensions, admin users, profiles, taxonomy (categories & skills),
 --              freelancer skills, and user signup triggers.
