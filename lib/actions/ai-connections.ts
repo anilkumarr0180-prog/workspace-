@@ -5,6 +5,7 @@ import {
   WORKSPACE_READ_ONLY_TOOLS,
   resolveMcpEndpoint,
   isChatGptOAuthClient,
+  isClaudeOAuthClient,
   type AiConnectionsState,
   type VerifiedOAuthGrant,
 } from '@/lib/mcp/ai-connections-helpers';
@@ -24,6 +25,8 @@ export async function getAiConnectionsState(): Promise<AiConnectionsState> {
       mcpEndpoint,
       chatgptStatus: 'not_connected',
       chatgptGrant: null,
+      claudeStatus: 'not_connected',
+      claudeGrant: null,
       otherGrants: [],
       tools: WORKSPACE_READ_ONLY_TOOLS,
       errorMessage: null,
@@ -40,6 +43,8 @@ export async function getAiConnectionsState(): Promise<AiConnectionsState> {
         mcpEndpoint,
         chatgptStatus: 'error',
         chatgptGrant: null,
+        claudeStatus: 'error',
+        claudeGrant: null,
         otherGrants: [],
         tools: WORKSPACE_READ_ONLY_TOOLS,
         errorMessage:
@@ -61,13 +66,22 @@ export async function getAiConnectionsState(): Promise<AiConnectionsState> {
         isChatGptOAuthClient({ name: g.clientName, uri: g.clientUri })
       ) || null;
 
-    const otherGrants = mappedGrants.filter((g) => g !== chatgptGrant);
+    const claudeGrant =
+      mappedGrants.find((g) =>
+        isClaudeOAuthClient({ name: g.clientName, uri: g.clientUri })
+      ) || null;
+
+    const otherGrants = mappedGrants.filter(
+      (g) => g !== chatgptGrant && g !== claudeGrant
+    );
 
     return {
       authenticated: true,
       mcpEndpoint,
       chatgptStatus: chatgptGrant ? 'connected' : 'not_connected',
       chatgptGrant,
+      claudeStatus: claudeGrant ? 'connected' : 'not_connected',
+      claudeGrant,
       otherGrants,
       tools: WORKSPACE_READ_ONLY_TOOLS,
       errorMessage: null,
@@ -78,6 +92,8 @@ export async function getAiConnectionsState(): Promise<AiConnectionsState> {
       mcpEndpoint,
       chatgptStatus: 'error',
       chatgptGrant: null,
+      claudeStatus: 'error',
+      claudeGrant: null,
       otherGrants: [],
       tools: WORKSPACE_READ_ONLY_TOOLS,
       errorMessage:

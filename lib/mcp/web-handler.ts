@@ -213,7 +213,11 @@ export function createWebMcpHandler(deps: WebMcpHandlerDeps) {
       );
     }
 
-    if (method === 'GET' && pathname === '/.well-known/oauth-protected-resource') {
+    if (
+      method === 'GET' &&
+      (pathname === '/.well-known/oauth-protected-resource' ||
+        pathname === '/.well-known/oauth-protected-resource/mcp')
+    ) {
       return withCorsHeaders(
         jsonResponse(200, buildProtectedResourceMetadata(deps.config)),
         originHeader
