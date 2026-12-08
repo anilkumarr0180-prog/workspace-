@@ -17,6 +17,7 @@ import {
   type RateLimitStore,
 } from '../../services/mcp-server/src/rate-limit.ts';
 import { registerReadOnlyTools } from '../../services/mcp-server/src/tools/register-read-tools.ts';
+import { registerJobTools } from '../../services/mcp-server/src/tools/register-job-tools.ts';
 
 export interface WebMcpHandlerDeps {
   config: McpServerConfig;
@@ -42,6 +43,7 @@ export function createWorkspaceMcpServer(ctx: AuthenticatedMcpContext): McpServe
   });
 
   registerReadOnlyTools(server, ctx);
+  registerJobTools(server, ctx);
   return server;
 }
 
