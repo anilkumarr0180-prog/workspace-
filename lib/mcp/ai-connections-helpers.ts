@@ -23,6 +23,8 @@ export interface AiConnectionsState {
   mcpEndpoint: string;
   chatgptStatus: AiConnectionStatus;
   chatgptGrant: VerifiedOAuthGrant | null;
+  claudeStatus: AiConnectionStatus;
+  claudeGrant: VerifiedOAuthGrant | null;
   otherGrants: VerifiedOAuthGrant[];
   tools: WorkspaceMcpToolSummary[];
   errorMessage: string | null;
@@ -85,5 +87,20 @@ export function isChatGptOAuthClient(client: {
     name.includes('openai') ||
     uri.includes('chatgpt.com') ||
     uri.includes('openai.com')
+  );
+}
+
+export function isClaudeOAuthClient(client: {
+  name?: string | null;
+  uri?: string | null;
+}): boolean {
+  const name = (client.name || '').toLowerCase();
+  const uri = (client.uri || '').toLowerCase();
+  return (
+    name.includes('claude') ||
+    name.includes('anthropic') ||
+    uri.includes('claude.ai') ||
+    uri.includes('claude.com') ||
+    uri.includes('anthropic.com')
   );
 }

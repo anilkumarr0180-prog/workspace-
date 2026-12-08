@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   resolveMcpEndpoint,
   isChatGptOAuthClient,
+  isClaudeOAuthClient,
 } from '../../lib/mcp/ai-connections-helpers.ts';
 
 test('resolveMcpEndpoint prefers explicit MCP env vars and appends /mcp once', () => {
@@ -36,6 +37,26 @@ test('isChatGptOAuthClient matches ChatGPT / OpenAI OAuth clients only', () => {
   );
   assert.equal(
     isChatGptOAuthClient({ name: 'Other Client', uri: 'https://example.com' }),
+    false
+  );
+});
+
+test('isClaudeOAuthClient matches Claude / Anthropic OAuth clients only', () => {
+  assert.equal(isClaudeOAuthClient({ name: 'Claude' }), true);
+  assert.equal(
+    isClaudeOAuthClient({ name: 'Workspace', uri: 'https://claude.ai/api/mcp/auth_callback' }),
+    true
+  );
+  assert.equal(
+    isClaudeOAuthClient({ name: 'Workspace', uri: 'https://claude.com/api/mcp/auth_callback' }),
+    true
+  );
+  assert.equal(
+    isClaudeOAuthClient({ name: 'Anthropic Connector', uri: 'https://anthropic.com' }),
+    true
+  );
+  assert.equal(
+    isClaudeOAuthClient({ name: 'ChatGPT', uri: 'https://chatgpt.com' }),
     false
   );
 });

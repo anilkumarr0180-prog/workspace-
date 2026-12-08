@@ -321,3 +321,54 @@ test('Web MCP Handler: handles pre-aborted request cleanly', async () => {
   );
   assert.equal(res.status, 499);
 });
+
+test('Web MCP Handler: Claude path-aware PRM discovery, offline_access scope, and claude.ai/claude.com origins', async () => {
+  const claudeConfig: McpServerConfig = {
+    ...TEST_CONFIG,
+    allowedOrigins: [
+      ...TEST_CONFIG.allowedOrigins,
+      'claude.ai',
+      'claude.com',
+    ],
+  };
+
+  const handler = createWebMcpHandler({
+    config: claudeConfig,
+    supabaseFactory: {
+      createUserScopedClient: (token) => makeFakeUserScopedSupabase(token),
+    },
+  });
+
+  const prmPathRes = await handler(
+    new Request(
+      'https://workspace.example.com/.well-known/oauth-protected-resource/mcp',
+      {
+        method: 'GET',
+        headers: {
+          host: 'workspace.example.com',
+          origin: 'https://claude.ai',
+        },
+      }
+    )
+  );
+  assert.equal(prmPathRes.status, 200);
+  assert.equal(prmPathRes.headers.get('access-control-allow-origin'), 'https://claude.ai');
+  const prmBody = await prmPathRes.json();
+  assert.equal(prmBody.resource, 'https://workspace.example.com');
+  assert.ok(prmBody.scopes_supported.includes('offline_access'));
+
+  const claudeComPreflight = await handler(
+    new Request('https://workspace.example.com/mcp', {
+      method: 'OPTIONS',
+      headers: {
+        host: 'workspace.example.com',
+        origin: 'https://claude.com',
+      },
+    })
+  );
+  assert.equal(claudeComPreflight.status, 204);
+  assert.equal(
+    claudeComPreflight.headers.get('access-control-allow-origin'),
+    'https://claude.com'
+  );
+});
