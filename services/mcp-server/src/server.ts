@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
+ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { McpServer } from '@modelcontextprotocol/server';
 import {
   NodeStreamableHTTPServerTransport,
@@ -19,6 +19,9 @@ import {
 } from './rate-limit.ts';
 import { registerReadOnlyTools } from './tools/register-read-tools.ts';
 import { registerJobTools } from './tools/register-job-tools.ts';
+import { registerProposalTools } from './tools/register-proposal-tools.ts';
+import { registerMessagingTools } from './tools/register-messaging-tools.ts';
+import { registerMeetingTools } from './tools/register-meeting-tools.ts';
 
 export function createWorkspaceMcpServer(ctx: AuthenticatedMcpContext): McpServer {
   const server = new McpServer({
@@ -28,6 +31,9 @@ export function createWorkspaceMcpServer(ctx: AuthenticatedMcpContext): McpServe
 
   registerReadOnlyTools(server, ctx);
   registerJobTools(server, ctx);
+  registerProposalTools(server, ctx);
+  registerMessagingTools(server, ctx);
+  registerMeetingTools(server, ctx);
   return server;
 }
 

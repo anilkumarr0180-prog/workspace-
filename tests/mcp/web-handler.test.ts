@@ -270,15 +270,37 @@ test('Web MCP Handler: initialize, tools/list (5 tools), tools/call, and rate li
   const listJson = await parseMcpResponseJson(listRes);
   const toolNames = (listJson.result?.tools || []).map((t: { name: string }) => t.name).sort();
   assert.deepEqual(toolNames, [
+    'accept_contract_offer',
     'close_job',
+    'create_contract_offer',
     'create_job',
+    'decline_contract_offer',
+    'delete_message',
+    'edit_message',
+    'get_conversation_messages',
+    'get_job_applicants',
     'get_job_details',
+    'get_meeting_details',
     'get_my_account',
     'get_my_contracts',
     'get_my_profile',
+    'get_proposal_details',
+    'get_upcoming_meetings',
+    'list_my_conversations',
     'list_my_jobs',
+    'list_my_proposals',
+    'mark_conversation_read',
+    'reject_proposal',
+    'save_proposal_notes',
+    'schedule_meeting',
     'search_jobs',
+    'send_message',
+    'shortlist_freelancer',
+    'start_or_get_conversation',
+    'submit_proposal',
     'update_job',
+    'update_proposal_stage',
+    'withdraw_proposal',
   ]);
 
   const callRes = await handler(
