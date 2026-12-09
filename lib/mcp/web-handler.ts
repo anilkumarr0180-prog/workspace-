@@ -18,6 +18,9 @@ import {
 } from '../../services/mcp-server/src/rate-limit.ts';
 import { registerReadOnlyTools } from '../../services/mcp-server/src/tools/register-read-tools.ts';
 import { registerJobTools } from '../../services/mcp-server/src/tools/register-job-tools.ts';
+import { registerProposalTools } from '../../services/mcp-server/src/tools/register-proposal-tools.ts';
+import { registerMessagingTools } from '../../services/mcp-server/src/tools/register-messaging-tools.ts';
+import { registerMeetingTools } from '../../services/mcp-server/src/tools/register-meeting-tools.ts';
 
 export interface WebMcpHandlerDeps {
   config: McpServerConfig;
@@ -44,6 +47,9 @@ export function createWorkspaceMcpServer(ctx: AuthenticatedMcpContext): McpServe
 
   registerReadOnlyTools(server, ctx);
   registerJobTools(server, ctx);
+  registerProposalTools(server, ctx);
+  registerMessagingTools(server, ctx);
+  registerMeetingTools(server, ctx);
   return server;
 }
 
