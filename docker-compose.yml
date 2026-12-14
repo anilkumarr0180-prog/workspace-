@@ -1,0 +1,106 @@
+services:
+  workspace-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+        NEXT_PUBLIC_RAZORPAY_KEY_ID: ${NEXT_PUBLIC_RAZORPAY_KEY_ID:-}
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
+    image: workspace-web:local
+    container_name: workspace_web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      CRON_SECRET: ${CRON_SECRET:-}
+      ADMIN_HEALTH_SECRET: ${ADMIN_HEALTH_SECRET:-}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mailpit}
+      LOCAL_SMTP_HOST: ${LOCAL_SMTP_HOST:-host.docker.internal}
+      LOCAL_SMTP_PORT: ${LOCAL_SMTP_PORT:-54325}
+      LOCAL_SMTP_SECURE: ${LOCAL_SMTP_SECURE:-false}
+      LOCAL_EMAIL_FROM: ${LOCAL_EMAIL_FROM:-Workspace <no-reply@workspace.local>}
+      NEXT_PUBLIC_RAZORPAY_KEY_ID: ${NEXT_PUBLIC_RAZORPAY_KEY_ID:-}
+      RAZORPAY_ENVIRONMENT: ${RAZORPAY_ENVIRONMENT:-test}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1],workspace-web,workspace_web}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      MCP_EXPECTED_ISSUER: ${MCP_EXPECTED_ISSUER:-http://127.0.0.1:54321/auth/v1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  workspace-mcp:
+    build:
+      context: .
+      dockerfile: services/mcp-server/Dockerfile
+    image: workspace-mcp:local
+    container_name: workspace_mcp
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4000"
+      MCP_PORT: "4000"
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-http://localhost:4000}
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1],workspace-mcp,workspace_mcp}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      MCP_EXPECTED_ISSUER: ${MCP_EXPECTED_ISSUER:-http://127.0.0.1:54321/auth/v1}
+      MCP_TRUST_PROXY: ${MCP_TRUST_PROXY:-false}
+      MCP_CONFIRMATION_SECRET: ${MCP_CONFIRMATION_SECRET:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mailpit}
+      LOCAL_SMTP_HOST: ${LOCAL_SMTP_HOST:-host.docker.internal}
+      LOCAL_SMTP_PORT: ${LOCAL_SMTP_PORT:-54325}
+      LOCAL_SMTP_SECURE: ${LOCAL_SMTP_SECURE:-false}
+      LOCAL_EMAIL_FROM: ${LOCAL_EMAIL_FROM:-Workspace <no-reply@workspace.local>}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  supabase_network_workspace:
+    external: true
