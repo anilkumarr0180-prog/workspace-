@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { startMilestoneWork, cancelMilestone } from '@/lib/actions/milestones';
+import { forwardToContractsService } from '@/lib/contracts/proxy-helper';
 
 export async function PATCH(
   request: NextRequest,
@@ -15,6 +16,12 @@ export async function PATCH(
     const action = body.action as 'start_work' | 'cancel';
 
     if (action === 'start_work') {
+      const proxied = await forwardToContractsService(
+        `/milestones/${encodeURIComponent(id.trim())}`,
+        { method: 'PATCH', body: { action: 'start_work' } }
+      );
+      if (proxied) return proxied;
+
       const result = await startMilestoneWork(id.trim());
       if (!result.success) {
         let statusCode = 400;

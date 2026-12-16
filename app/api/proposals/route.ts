@@ -1,9 +1,42 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getProposals, submitProposal, SubmitProposalInput } from '@/lib/actions/proposals';
+import { getValidatedAccessToken } from '@/lib/supabase/server';
+import { ServiceHttpClient } from '@/packages/service-client/src/index';
+
+async function getAccessToken(): Promise<string | null> {
+  return getValidatedAccessToken();
+}
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+
+    const proposalsServiceUrl = process.env.PROPOSALS_SERVICE_URL?.trim();
+    if (proposalsServiceUrl) {
+      const token = await getAccessToken();
+      if (!token) {
+        return NextResponse.json(
+          { error: 'Authentication required', code: 'UNAUTHENTICATED' },
+          { status: 401 }
+        );
+      }
+      const client = new ServiceHttpClient({
+        baseUrl: proposalsServiceUrl,
+        timeoutMs: 3000,
+        serviceName: 'workspace-web',
+      });
+      const qs = searchParams.toString();
+      const remote = await client.requestJsonSafe<Record<string, unknown>>(
+        `/proposals${qs ? `?${qs}` : ''}`,
+        { bearerToken: token }
+      );
+      if (!remote.degraded || remote.status < 500) {
+        return NextResponse.json(remote.ok ? remote.data : { error: remote.error }, {
+          status: remote.status,
+        });
+      }
+    }
+
     const jobId = searchParams.get('jobId') || undefined;
     const asRole = (searchParams.get('as') as 'freelancer' | 'client') || undefined;
     const statusParam = searchParams.get('status') || undefined;
@@ -42,6 +75,38 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+
+    const proposalsServiceUrl = process.env.PROPOSALS_SERVICE_URL?.trim();
+    if (proposalsServiceUrl) {
+      const token = await getAccessToken();
+      if (!token) {
+        return NextResponse.json(
+          { error: 'Authentication required', code: 'UNAUTHENTICATED' },
+          { status: 401 }
+        );
+      }
+      const client = new ServiceHttpClient({
+        baseUrl: proposalsServiceUrl,
+        timeoutMs: 4000,
+        serviceName: 'workspace-web',
+      });
+      const remote = await client.requestJsonSafe<Record<string, unknown>>('/proposals', {
+        method: 'POST',
+        body,
+        bearerToken: token,
+      });
+      if (remote.timedOut) {
+        return NextResponse.json(
+          { error: 'Proposals service timed out; please refresh before retrying.' },
+          { status: 504 }
+        );
+      }
+      if (!remote.degraded || remote.status < 500) {
+        return NextResponse.json(remote.ok ? remote.data : { error: remote.error }, {
+          status: remote.status,
+        });
+      }
+    }
 
     const input: SubmitProposalInput = {
       jobId: body.jobId,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyAndFundMilestoneRazorpay } from '@/lib/actions/payments';
+import { forwardToBillingService } from '@/lib/billing/proxy-helper';
 
 export async function POST(request: NextRequest) {
   try {
@@ -15,6 +16,17 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const proxied = await forwardToBillingService('/payments/razorpay/verify', {
+      method: 'POST',
+      body: {
+        milestoneId: String(milestoneId).trim(),
+        razorpayOrderId: String(razorpayOrderId).trim(),
+        razorpayPaymentId: String(razorpayPaymentId).trim(),
+        razorpaySignature: String(razorpaySignature).trim(),
+      },
+    });
+    if (proxied) return proxied;
 
     const result = await verifyAndFundMilestoneRazorpay({
       milestoneId: String(milestoneId).trim(),

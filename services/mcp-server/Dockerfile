@@ -3,7 +3,7 @@
 # ==============================================================================
 # Stage 1: deps — Install production dependencies for MCP server and shared lib
 # ==============================================================================
-FROM node:24-slim AS deps
+FROM node:24-bookworm-slim@sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6 AS deps
 
 WORKDIR /app
 
@@ -16,7 +16,7 @@ RUN npm ci --omit=dev \
 # ==============================================================================
 # Stage 2: runner — Minimal Node 24 production image running as non-root UID 1001
 # ==============================================================================
-FROM node:24-slim AS runner
+FROM node:24-bookworm-slim@sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6 AS runner
 
 WORKDIR /app
 

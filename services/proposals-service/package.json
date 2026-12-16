@@ -1,0 +1,23 @@
+{
+  "name": "@workspace/proposals-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx --tsconfig tsconfig.json src/index.ts",
+    "start": "tsx --tsconfig tsconfig.json src/index.ts",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.118.0",
+    "nodemailer": "^10.3.1",
+    "resend": "^6.37.0",
+    "tsx": "^4.21.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/nodemailer": "^8.0.2",
+    "typescript": "^5.0.0"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "dom"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@supabase/supabase-js": ["../../node_modules/@supabase/supabase-js"],
+      "@/*": ["../../*"]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "../../lib/domain/messaging-management.ts",
+    "../../lib/domain/meeting-management.ts",
+    "../../lib/domain/public-profiles.ts",
+    "../../lib/messages-cursor.ts",
+    "../../lib/types.ts",
+    "../../packages/shared-types/src/**/*.ts",
+    "../../packages/supabase-kit/src/**/*.ts",
+    "../../packages/service-client/src/**/*.ts"
+  ]
+}

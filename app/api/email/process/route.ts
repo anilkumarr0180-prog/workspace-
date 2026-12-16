@@ -70,6 +70,16 @@ async function executeEmailWorker(source: 'GET' | 'POST', request: NextRequest):
     );
   }
 
+  // 1.5 If dedicated Docker email-worker manages the outbox, acknowledge without duplicate polling
+  if (process.env.EMAIL_WORKER_MANAGED === 'true') {
+    return NextResponse.json({
+      success: true,
+      skipped: true,
+      reason: 'Email outbox is managed by dedicated workspace-email-worker.',
+      timestamp: new Date().toISOString(),
+    });
+  }
+
   // 2. Parse batch size from query params (default: 10, max: 50)
   const searchParams = request.nextUrl.searchParams;
   const requestedBatchSize = parseInt(searchParams.get('batch_size') || '10', 10);

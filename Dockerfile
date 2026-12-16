@@ -3,7 +3,7 @@
 # ==============================================================================
 # Stage 1: deps — Install dependencies deterministically from package-lock.json
 # ==============================================================================
-FROM node:24-slim AS deps
+FROM node:24-bookworm-slim@sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6 AS deps
 
 WORKDIR /app
 
@@ -13,7 +13,7 @@ RUN npm ci
 # ==============================================================================
 # Stage 2: builder — Build Next.js standalone bundle
 # ==============================================================================
-FROM node:24-slim AS builder
+FROM node:24-bookworm-slim@sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6 AS builder
 
 WORKDIR /app
 
@@ -45,7 +45,7 @@ RUN npm run build
 # ==============================================================================
 # Stage 3: runner — Minimal production image running as non-root UID 1001
 # ==============================================================================
-FROM node:24-slim AS runner
+FROM node:24-bookworm-slim@sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6 AS runner
 
 WORKDIR /app
 

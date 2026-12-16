@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSavedJobs, saveJob } from '@/lib/actions/saved-jobs';
+import { forwardToJobsService } from '@/lib/jobs/proxy-helper';
 
 export async function GET() {
   try {
+    const proxied = await forwardToJobsService('/saved-jobs', {
+      method: 'GET',
+      requireAuth: true,
+    });
+    if (proxied) return proxied;
+
     const result = await getSavedJobs();
 
     if (result.code === 'UNAUTHENTICATED' || result.error?.includes('Authentication required')) {
@@ -24,6 +31,13 @@ export async function POST(request: NextRequest) {
     if (!jobId || typeof jobId !== 'string') {
       return NextResponse.json({ error: 'Valid jobId is required', code: 'INVALID_JOB_ID' }, { status: 400 });
     }
+
+    const proxied = await forwardToJobsService('/saved-jobs', {
+      method: 'POST',
+      requireAuth: true,
+      body: { jobId: jobId.trim() },
+    });
+    if (proxied) return proxied;
 
     const result = await saveJob(jobId.trim());
 

@@ -5,10 +5,17 @@ import {
   createOrGetConversation,
   sendMessage,
 } from '@/lib/actions/messages';
+import { forwardToMessagingService } from '@/lib/messaging/proxy-helper';
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const qs = searchParams.toString();
+    const proxied = await forwardToMessagingService(`/messages${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+    });
+    if (proxied) return proxied;
+
     const unreadOnly = searchParams.get('unreadCount') === 'true';
     const search = searchParams.get('q') || undefined;
 
@@ -45,6 +52,12 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+
+    const proxied = await forwardToMessagingService('/messages', {
+      method: 'POST',
+      body,
+    });
+    if (proxied) return proxied;
 
     // 1. Initialize or get conversation
     if (body.proposalId || body.contractId || body.recipientId) {

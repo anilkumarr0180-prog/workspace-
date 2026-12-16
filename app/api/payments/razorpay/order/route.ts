@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createMilestoneRazorpayOrder } from '@/lib/actions/payments';
+import { forwardToBillingService } from '@/lib/billing/proxy-helper';
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,6 +13,12 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const proxied = await forwardToBillingService('/payments/razorpay/order', {
+      method: 'POST',
+      body: { milestoneId: milestoneId.trim() },
+    });
+    if (proxied) return proxied;
 
     const result = await createMilestoneRazorpayOrder(milestoneId.trim());
 

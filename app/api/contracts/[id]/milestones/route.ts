@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import { getContractMilestones, createMilestone } from '@/lib/actions/milestones';
+import { forwardToContractsService } from '@/lib/contracts/proxy-helper';
 
 export async function GET(
   _request: NextRequest,
@@ -10,6 +12,11 @@ export async function GET(
     if (!id || !id.trim()) {
       return NextResponse.json({ error: 'Contract ID is required' }, { status: 400 });
     }
+
+    const proxied = await forwardToContractsService(
+      `/contracts/${encodeURIComponent(id.trim())}/milestones`
+    );
+    if (proxied) return proxied;
 
     const result = await getContractMilestones(id.trim());
     if (!result.success) {
@@ -39,11 +46,28 @@ export async function POST(
     }
 
     const body = await request.json();
+    if (!body?.expandContractBudget) {
+      const proxied = await forwardToContractsService(
+        `/contracts/${encodeURIComponent(id.trim())}/milestones`,
+        { method: 'POST', body }
+      );
+      if (proxied) {
+        if (proxied.status === 201) {
+          revalidatePath(`/contracts/${id.trim()}`);
+          revalidatePath('/contracts');
+          revalidatePath('/freelancer');
+          revalidatePath('/client');
+        }
+        return proxied;
+      }
+    }
+
     const result = await createMilestone(id.trim(), {
       title: body.title,
       description: body.description,
       amount: body.amount,
       dueDate: body.dueDate,
+      expandContractBudget: Boolean(body.expandContractBudget),
     });
 
     if (!result.success) {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFreelancerByUsername } from '@/lib/actions/freelancers';
+import { forwardToProfilesService } from '@/lib/profiles/proxy-helper';
 
 export async function GET(
   request: NextRequest,
@@ -11,6 +12,12 @@ export async function GET(
     if (!username) {
       return NextResponse.json({ error: 'Username is required' }, { status: 400 });
     }
+
+    const proxied = await forwardToProfilesService(`/freelancers/${encodeURIComponent(username)}`, {
+      method: 'GET',
+      cacheControl: 'public, s-maxage=60, stale-while-revalidate=300',
+    });
+    if (proxied) return proxied;
 
     const { freelancer, error } = await getFreelancerByUsername(username);
 

@@ -11,15 +11,17 @@ services:
     image: workspace-web:local
     container_name: workspace_web
     restart: unless-stopped
+    mem_limit: 1024m
+    cpus: 1.0
     ports:
       - "3000:3000"
     environment:
       NODE_ENV: production
       HOSTNAME: 0.0.0.0
       PORT: "3000"
-      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
-      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
       SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
       CRON_SECRET: ${CRON_SECRET:-}
       ADMIN_HEALTH_SECRET: ${ADMIN_HEALTH_SECRET:-}
@@ -28,16 +30,22 @@ services:
       LOCAL_SMTP_PORT: ${LOCAL_SMTP_PORT:-54325}
       LOCAL_SMTP_SECURE: ${LOCAL_SMTP_SECURE:-false}
       LOCAL_EMAIL_FROM: ${LOCAL_EMAIL_FROM:-Workspace <no-reply@workspace.local>}
-      NEXT_PUBLIC_RAZORPAY_KEY_ID: ${NEXT_PUBLIC_RAZORPAY_KEY_ID:-}
       RAZORPAY_ENVIRONMENT: ${RAZORPAY_ENVIRONMENT:-test}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
-      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1],workspace-web,workspace_web}
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       MCP_EXPECTED_ISSUER: ${MCP_EXPECTED_ISSUER:-http://127.0.0.1:54321/auth/v1}
+      PROPOSALS_SERVICE_URL: ${PROPOSALS_SERVICE_URL:-http://workspace-proposals:4003}
+      PROFILES_SERVICE_URL: ${PROFILES_SERVICE_URL:-http://workspace-profiles:4001}
+      JOBS_SERVICE_URL: ${JOBS_SERVICE_URL:-http://workspace-jobs:4002}
+      CONTRACTS_SERVICE_URL: ${CONTRACTS_SERVICE_URL:-http://workspace-contracts:4004}
+      MESSAGING_SERVICE_URL: ${MESSAGING_SERVICE_URL:-http://workspace-messaging:4005}
+      TIME_TRACKING_SERVICE_URL: ${TIME_TRACKING_SERVICE_URL:-http://workspace-time-tracking:4006}
+      BILLING_SERVICE_URL: ${BILLING_SERVICE_URL:-http://workspace-billing:4007}
+      EMAIL_WORKER_MANAGED: "true"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -62,6 +70,8 @@ services:
     image: workspace-mcp:local
     container_name: workspace_mcp
     restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
     ports:
       - "4000:4000"
     environment:
@@ -73,6 +83,8 @@ services:
       NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
       SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1],workspace-mcp,workspace_mcp}
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       MCP_EXPECTED_ISSUER: ${MCP_EXPECTED_ISSUER:-http://127.0.0.1:54321/auth/v1}
@@ -95,6 +107,360 @@ services:
           "node",
           "-e",
           "fetch('http://127.0.0.1:4000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workspace-notifications:
+    build:
+      context: .
+      dockerfile: services/notifications-service/Dockerfile
+    image: workspace-notifications:local
+    container_name: workspace_notifications
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:4008:4008"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4008"
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mailpit}
+      LOCAL_SMTP_HOST: ${LOCAL_SMTP_HOST:-host.docker.internal}
+      LOCAL_SMTP_PORT: ${LOCAL_SMTP_PORT:-54325}
+      LOCAL_SMTP_SECURE: ${LOCAL_SMTP_SECURE:-false}
+      SMTP_FROM: ${SMTP_FROM:-Workspace Notifications <notifications@workspace.com>}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4008/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workspace-email-worker:
+    build:
+      context: .
+      dockerfile: services/email-worker/Dockerfile
+    image: workspace-email-worker:local
+    container_name: workspace_email_worker
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    expose:
+      - "4009"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4009"
+      POLL_INTERVAL_MS: ${POLL_INTERVAL_MS:-5000}
+      EMAIL_BATCH_SIZE: ${EMAIL_BATCH_SIZE:-10}
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mailpit}
+      LOCAL_SMTP_HOST: ${LOCAL_SMTP_HOST:-host.docker.internal}
+      LOCAL_SMTP_PORT: ${LOCAL_SMTP_PORT:-54325}
+      LOCAL_SMTP_SECURE: ${LOCAL_SMTP_SECURE:-false}
+      LOCAL_EMAIL_FROM: ${LOCAL_EMAIL_FROM:-Workspace <no-reply@workspace.local>}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4009/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workspace-profiles:
+    build:
+      context: .
+      dockerfile: services/profiles-service/Dockerfile
+    image: workspace-profiles:local
+    container_name: workspace_profiles
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:4001:4001"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4001"
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4001/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workspace-jobs:
+    build:
+      context: .
+      dockerfile: services/jobs-service/Dockerfile
+    image: workspace-jobs:local
+    container_name: workspace_jobs
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:4002:4002"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4002"
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4002/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workspace-proposals:
+    build:
+      context: .
+      dockerfile: services/proposals-service/Dockerfile
+    image: workspace-proposals:local
+    container_name: workspace_proposals
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:4003:4003"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4003"
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      MESSAGING_SERVICE_URL: http://workspace-messaging:4005
+      WEB_INTERNAL_URL: http://workspace-web:3000
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4003/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workspace-contracts:
+    build:
+      context: .
+      dockerfile: services/contracts-service/Dockerfile
+    image: workspace-contracts:local
+    container_name: workspace_contracts
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:4004:4004"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4004"
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      MESSAGING_SERVICE_URL: http://workspace-messaging:4005
+      WEB_INTERNAL_URL: http://workspace-web:3000
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4004/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workspace-billing:
+    build:
+      context: .
+      dockerfile: services/billing-service/Dockerfile
+    image: workspace-billing:local
+    container_name: workspace_billing
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:4007:4007"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4007"
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      RAZORPAY_ENVIRONMENT: ${RAZORPAY_ENVIRONMENT:-test}
+      NEXT_PUBLIC_RAZORPAY_KEY_ID: ${NEXT_PUBLIC_RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      RAZORPAY_CURRENCY: ${RAZORPAY_CURRENCY:-INR}
+      ENABLE_SIMULATED_PAYMENTS: ${ENABLE_SIMULATED_PAYMENTS:-true}
+      MESSAGING_SERVICE_URL: http://workspace-messaging:4005
+      WEB_INTERNAL_URL: http://workspace-web:3000
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4007/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workspace-messaging:
+    build:
+      context: .
+      dockerfile: services/messaging-service/Dockerfile
+    image: workspace-messaging:local
+    container_name: workspace_messaging
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:4005:4005"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4005"
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+      NOTIFICATIONS_SERVICE_URL: http://workspace-notifications:4008
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      PROPOSALS_SERVICE_URL: http://workspace-proposals:4003
+      SMTP_HOST: ${SMTP_HOST:-host.docker.internal}
+      SMTP_PORT: ${SMTP_PORT:-54325}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@workspace.local}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4005/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workspace-time-tracking:
+    build:
+      context: .
+      dockerfile: services/time-tracking-service/Dockerfile
+    image: workspace-time-tracking:local
+    container_name: workspace_time_tracking
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:4006:4006"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "4006"
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+      SUPABASE_INTERNAL_URL: http://kong:8000
+    networks:
+      - supabase_network_workspace
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4006/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
         ]
       interval: 30s
       timeout: 5s

@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getContracts } from '@/lib/actions/contracts';
 import { ContractStatus } from '@/lib/types';
+import { forwardToContractsService } from '@/lib/contracts/proxy-helper';
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const qs = searchParams.toString();
+    const proxied = await forwardToContractsService(`/contracts${qs ? `?${qs}` : ''}`);
+    if (proxied) return proxied;
     const as = searchParams.get('as') as 'freelancer' | 'client' | null;
     const status = searchParams.get('status') as ContractStatus | null;
     const jobId = searchParams.get('jobId') || undefined;

@@ -1,0 +1,22 @@
+# Production Compose override:
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Removes all host port bindings for internal microservices so only workspace-web (3000)
+# and workspace-mcp (4000) are exposed externally.
+
+services:
+  workspace-profiles:
+    ports: !reset []
+  workspace-jobs:
+    ports: !reset []
+  workspace-proposals:
+    ports: !reset []
+  workspace-contracts:
+    ports: !reset []
+  workspace-messaging:
+    ports: !reset []
+  workspace-time-tracking:
+    ports: !reset []
+  workspace-billing:
+    ports: !reset []
+  workspace-notifications:
+    ports: !reset []

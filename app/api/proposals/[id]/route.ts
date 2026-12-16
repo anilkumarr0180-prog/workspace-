@@ -5,6 +5,8 @@ import {
   declineProposal,
   saveProposalNotes,
 } from '@/lib/actions/proposals';
+import { getValidatedAccessToken } from '@/lib/supabase/server';
+import { ServiceHttpClient } from '@/packages/service-client/src/index';
 
 export async function PATCH(
   request: NextRequest,
@@ -16,6 +18,41 @@ export async function PATCH(
 
     if (!id || !id.trim()) {
       return NextResponse.json({ error: 'Proposal ID is required' }, { status: 400 });
+    }
+
+    const proposalsServiceUrl = process.env.PROPOSALS_SERVICE_URL?.trim();
+    if (proposalsServiceUrl) {
+      const token = await getValidatedAccessToken();
+      if (!token) {
+        return NextResponse.json(
+          { error: 'Authentication required', code: 'UNAUTHENTICATED' },
+          { status: 401 }
+        );
+      }
+      const client = new ServiceHttpClient({
+        baseUrl: proposalsServiceUrl,
+        timeoutMs: 4000,
+        serviceName: 'workspace-web',
+      });
+      const remote = await client.requestJsonSafe<Record<string, unknown>>(
+        `/proposals/${encodeURIComponent(id.trim())}`,
+        {
+          method: 'PATCH',
+          body,
+          bearerToken: token,
+        }
+      );
+      if (remote.timedOut) {
+        return NextResponse.json(
+          { error: 'Proposals service timed out; please refresh before retrying.' },
+          { status: 504 }
+        );
+      }
+      if (!remote.degraded || remote.status < 500) {
+        return NextResponse.json(remote.ok ? remote.data : { error: remote.error }, {
+          status: remote.status,
+        });
+      }
     }
 
     // 1. Shortlist toggle
