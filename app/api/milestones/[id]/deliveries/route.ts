@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMilestoneDeliveries, submitMilestoneDelivery } from '@/lib/actions/milestones';
+import { forwardToContractsService } from '@/lib/contracts/proxy-helper';
 
 export async function GET(
   _request: NextRequest,
@@ -10,6 +11,11 @@ export async function GET(
     if (!id || !id.trim()) {
       return NextResponse.json({ error: 'Milestone ID is required' }, { status: 400 });
     }
+
+    const proxied = await forwardToContractsService(
+      `/milestones/${encodeURIComponent(id.trim())}/deliveries`
+    );
+    if (proxied) return proxied;
 
     const result = await getMilestoneDeliveries(id.trim());
     if (!result.success) {
@@ -39,6 +45,12 @@ export async function POST(
     }
 
     const body = await request.json();
+    const proxied = await forwardToContractsService(
+      `/milestones/${encodeURIComponent(id.trim())}/deliveries`,
+      { method: 'POST', body }
+    );
+    if (proxied) return proxied;
+
     const result = await submitMilestoneDelivery(id.trim(), {
       deliveryNotes: body.deliveryNotes,
       attachments: body.attachments,

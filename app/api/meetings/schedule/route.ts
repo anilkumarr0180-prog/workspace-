@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { scheduleMeetingAndSendEmail, ScheduleMeetingInput } from '@/lib/actions/meetings';
+import { forwardToMessagingService } from '@/lib/messaging/proxy-helper';
 
 export async function POST(request: NextRequest) {
   try {
@@ -17,6 +18,13 @@ export async function POST(request: NextRequest) {
       notes: body.notes,
       conversationId: body.conversationId,
     };
+
+    const proxied = await forwardToMessagingService('/meetings/schedule', {
+      method: 'POST',
+      body: input,
+      timeoutMs: 10000,
+    });
+    if (proxied) return proxied;
 
     const result = await scheduleMeetingAndSendEmail(input);
 

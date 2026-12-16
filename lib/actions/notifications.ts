@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getAdminSupabaseClient } from '@/lib/supabase/admin';
 import type { NotificationItem, NotificationType } from '@/lib/types';
 import { sendEmail } from '@/lib/email/service';
+import { ServiceHttpClient, logStructured } from '@/packages/service-client/src/index';
 
 export interface GetNotificationsParams {
   limit?: number;
@@ -260,6 +261,36 @@ export async function markAllNotificationsAsRead(): Promise<NotificationActionRe
 export async function createNotification(
   input: CreateNotificationInput
 ): Promise<{ success: boolean; id?: string; error?: string }> {
+  const remoteUrl = process.env.NOTIFICATIONS_SERVICE_URL?.trim();
+  const internalSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+
+  if (remoteUrl && internalSecret) {
+    const client = new ServiceHttpClient({
+      baseUrl: remoteUrl,
+      timeoutMs: 2000,
+      serviceToken: internalSecret,
+      serviceName: 'workspace-web',
+    });
+
+    const remote = await client.requestJsonSafe<{ success: boolean; id?: string; error?: string }>(
+      '/internal/notifications',
+      {
+        method: 'POST',
+        body: input,
+      }
+    );
+
+    if (remote.ok && remote.data?.success) {
+      return { success: true, id: remote.data.id };
+    }
+
+    logStructured('warn', 'workspace-web', 'notifications_service_fallback', {
+      reason: remote.ok ? remote.data?.error : remote.error,
+      userId: input.userId,
+      type: input.type,
+    });
+  }
+
   try {
     let client;
     try {

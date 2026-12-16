@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getContractById } from '@/lib/actions/contracts';
+import { forwardToContractsService } from '@/lib/contracts/proxy-helper';
 
 export async function GET(
   _request: NextRequest,
@@ -11,6 +12,11 @@ export async function GET(
     if (!id || !id.trim()) {
       return NextResponse.json({ error: 'Contract ID is required' }, { status: 400 });
     }
+
+    const proxied = await forwardToContractsService(
+      `/contracts/${encodeURIComponent(id.trim())}`
+    );
+    if (proxied) return proxied;
 
     const result = await getContractById(id.trim());
 

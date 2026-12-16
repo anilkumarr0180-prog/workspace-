@@ -12,11 +12,13 @@ const allowedTunnelAndConfiguredOrigins = [
 
 const nextConfig: NextConfig = {
   /* config options here */
+  ...(process.env.NEXT_OUTPUT_STANDALONE === 'true'
+    ? { output: 'standalone' as const }
+    : {}),
   allowedDevOrigins: allowedTunnelAndConfiguredOrigins,
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
-    turbopackPluginRuntimeStrategy: 'forceWorkerThreads',
     serverActions: {
       allowedOrigins: allowedTunnelAndConfiguredOrigins,
     },

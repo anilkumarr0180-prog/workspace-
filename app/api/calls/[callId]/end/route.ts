@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { endCallSession, CallEndReason } from '@/lib/actions/calls';
+import { forwardToMessagingService } from '@/lib/messaging/proxy-helper';
 
 export async function POST(
   request: NextRequest,
@@ -16,6 +17,12 @@ export async function POST(
     } catch {
       // Allow empty body (e.g. sendBeacon)
     }
+
+    const proxied = await forwardToMessagingService(`/calls/${callId}/end`, {
+      method: 'POST',
+      body: { reason },
+    });
+    if (proxied) return proxied;
 
     const result = await endCallSession(callId, reason);
 

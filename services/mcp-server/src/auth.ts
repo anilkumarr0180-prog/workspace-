@@ -184,7 +184,7 @@ export async function authenticateBearerRequest(
   const supabase = factory
     ? factory.createUserScopedClient(accessToken)
     : createUserScopedSupabaseClient(
-        config.supabaseUrl,
+        config.supabaseInternalUrl || config.supabaseUrl,
         config.supabasePublishableKey,
         accessToken
       );

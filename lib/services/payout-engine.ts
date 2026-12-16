@@ -2,8 +2,39 @@ import { SupabaseClient } from '@supabase/supabase-js';
 import { getAdminSupabaseClient } from '@/lib/supabase/admin';
 import { getTransferProvider } from '@/lib/payments/registry';
 import { calculatePlatformFee } from '@/lib/payments/fee-engine';
-import { createNotification } from '@/lib/actions/notifications';
+import { ServiceHttpClient } from '@/packages/service-client/src/index';
 import { PayoutStatus } from '@/lib/payments/types';
+
+async function notifyBestEffort(payload: {
+  userId: string;
+  type: string;
+  title: string;
+  message: string;
+  link?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<void> {
+  try {
+    const notifyUrl = process.env.NOTIFICATIONS_SERVICE_URL?.trim();
+    const internalSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+    if (notifyUrl && internalSecret) {
+      const client = new ServiceHttpClient({
+        baseUrl: notifyUrl,
+        timeoutMs: 1500,
+        serviceToken: internalSecret,
+        serviceName: 'payout-engine',
+      });
+      await client.requestJsonSafe('/internal/notifications', {
+        method: 'POST',
+        body: payload,
+      });
+      return;
+    }
+    const { createNotification } = await import('@/lib/actions/notifications');
+    await createNotification(payload as never);
+  } catch {
+    // Non-blocking notification failure must never affect payouts
+  }
+}
 
 export interface PayoutEngineResult {
   success: boolean;
@@ -229,7 +260,7 @@ export class PayoutEngine {
       }
 
       // Notify freelancer
-      createNotification({
+      notifyBestEffort({
         userId: milestone.freelancer_id,
         type: 'payment_processed',
         title: 'Payout Processed',
@@ -598,7 +629,7 @@ export class PayoutEngine {
     }
 
     // Notify freelancer
-    createNotification({
+    notifyBestEffort({
       userId: timesheet.freelancer_id,
       type: 'payment_processed',
       title: 'Hourly Earnings Payout Settled',

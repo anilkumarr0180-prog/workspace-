@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFreelancers, getFeaturedFreelancers, FreelancerQueryFilters } from '@/lib/actions/freelancers';
+import { forwardToProfilesService } from '@/lib/profiles/proxy-helper';
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const qs = searchParams.toString();
+    const proxied = await forwardToProfilesService(`/freelancers${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      cacheControl: 'public, s-maxage=60, stale-while-revalidate=300',
+    });
+    if (proxied) return proxied;
+
     const featured = searchParams.get('featured') === 'true';
     const limitParam = searchParams.get('limit');
     const limit = limitParam ? Math.min(Math.max(Number(limitParam) || 3, 1), 50) : undefined;

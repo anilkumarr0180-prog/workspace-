@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getJobs, createJob, CreateJobInput } from '@/lib/actions/jobs';
+import { forwardToJobsService } from '@/lib/jobs/proxy-helper';
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const qs = searchParams.toString();
+    const proxied = await forwardToJobsService(`/jobs${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+    });
+    if (proxied) return proxied;
 
     const query = searchParams.get('q') || undefined;
     const category = searchParams.get('category') || undefined;
@@ -38,6 +44,13 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+
+    const proxied = await forwardToJobsService('/jobs', {
+      method: 'POST',
+      requireAuth: true,
+      body,
+    });
+    if (proxied) return proxied;
 
     const input: CreateJobInput = {
       title: body.title,

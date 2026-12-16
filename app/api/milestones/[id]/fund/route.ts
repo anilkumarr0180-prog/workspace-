@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fundMilestone } from '@/lib/actions/milestones';
+import { forwardToBillingService } from '@/lib/billing/proxy-helper';
 
 export async function POST(
   _request: NextRequest,
@@ -10,6 +11,12 @@ export async function POST(
     if (!id || !id.trim()) {
       return NextResponse.json({ error: 'Milestone ID is required' }, { status: 400 });
     }
+
+    const proxied = await forwardToBillingService(
+      `/milestones/${encodeURIComponent(id.trim())}/fund`,
+      { method: 'POST' }
+    );
+    if (proxied) return proxied;
 
     const result = await fundMilestone(id.trim());
     if (!result.success) {

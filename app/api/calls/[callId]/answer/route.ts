@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { answerCallSession } from '@/lib/actions/calls';
+import { forwardToMessagingService } from '@/lib/messaging/proxy-helper';
 
 export async function POST(
   _request: NextRequest,
@@ -7,6 +8,11 @@ export async function POST(
 ) {
   try {
     const { callId } = await context.params;
+    const proxied = await forwardToMessagingService(`/calls/${callId}/answer`, {
+      method: 'POST',
+    });
+    if (proxied) return proxied;
+
     const result = await answerCallSession(callId);
 
     if (!result.success) {

@@ -23,6 +23,13 @@ export const CATEGORIES: CategoryInfo[] = [
   {
     id: 'cat-2',
     name: 'AI & Machine Learning',
+
+
+
+
+
+
+    
     slug: 'ai-ml',
     icon: 'Sparkles',
     jobCount: 780,

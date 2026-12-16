@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { startCallSession } from '@/lib/actions/calls';
+import { forwardToMessagingService } from '@/lib/messaging/proxy-helper';
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+    const proxied = await forwardToMessagingService('/calls/start', {
+      method: 'POST',
+      body: {
+        conversationId: body.conversationId,
+        callType: body.callType,
+      },
+    });
+    if (proxied) return proxied;
+
     const result = await startCallSession({
       conversationId: body.conversationId,
       callType: body.callType,

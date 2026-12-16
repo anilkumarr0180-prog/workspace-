@@ -10,6 +10,7 @@ export interface McpServerConfig {
   port: number;
   publicUrl: string;
   supabaseUrl: string;
+  supabaseInternalUrl?: string;
   supabasePublishableKey: string;
   allowedHosts: string[];
   allowedOrigins: string[];
@@ -74,12 +75,16 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpServerCo
   ).replace(/\/+$/, '');
 
   const expectedAudience = env.MCP_EXPECTED_AUDIENCE?.trim() || undefined;
+  const supabaseInternalUrl =
+    (env.SUPABASE_INTERNAL_URL || '').trim().replace(/\/+$/, '') ||
+    supabaseUrl;
 
   return {
     nodeEnv,
     port,
     publicUrl,
     supabaseUrl,
+    supabaseInternalUrl,
     supabasePublishableKey,
     allowedHosts,
     allowedOrigins,

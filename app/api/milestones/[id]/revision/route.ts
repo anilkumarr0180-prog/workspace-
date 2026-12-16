@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requestMilestoneRevision } from '@/lib/actions/milestones';
+import { forwardToContractsService } from '@/lib/contracts/proxy-helper';
 
 export async function POST(
   request: NextRequest,
@@ -12,6 +13,12 @@ export async function POST(
     }
 
     const body = await request.json();
+    const proxied = await forwardToContractsService(
+      `/milestones/${encodeURIComponent(id.trim())}/revision`,
+      { method: 'POST', body }
+    );
+    if (proxied) return proxied;
+
     const result = await requestMilestoneRevision(id.trim(), {
       feedback: body.feedback,
       deliveryId: body.deliveryId,

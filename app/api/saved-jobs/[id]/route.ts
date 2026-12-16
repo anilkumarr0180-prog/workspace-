@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { unsaveJob } from '@/lib/actions/saved-jobs';
+import { forwardToJobsService } from '@/lib/jobs/proxy-helper';
 
 export async function DELETE(
   request: NextRequest,
@@ -11,6 +12,12 @@ export async function DELETE(
     if (!id || !id.trim()) {
       return NextResponse.json({ error: 'Job ID is required', code: 'INVALID_JOB_ID' }, { status: 400 });
     }
+
+    const proxied = await forwardToJobsService(`/saved-jobs/${encodeURIComponent(id.trim())}`, {
+      method: 'DELETE',
+      requireAuth: true,
+    });
+    if (proxied) return proxied;
 
     const result = await unsaveJob(id.trim());
 

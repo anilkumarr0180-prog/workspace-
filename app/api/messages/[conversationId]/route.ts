@@ -5,6 +5,7 @@ import {
   sendMessage,
 } from '@/lib/actions/messages';
 import { parseCursor, UUID_REGEX } from '@/lib/messages-cursor';
+import { forwardToMessagingService } from '@/lib/messaging/proxy-helper';
 
 export async function GET(
   request: NextRequest,
@@ -52,6 +53,13 @@ export async function GET(
         { status: 400 }
       );
     }
+
+    const qs = searchParams.toString();
+    const proxied = await forwardToMessagingService(
+      `/messages/${conversationId}${qs ? `?${qs}` : ''}`,
+      { method: 'GET' }
+    );
+    if (proxied) return proxied;
 
     // 2. Fetch conversation details and messages concurrently
     const [detailsRes, messagesRes] = await Promise.all([
@@ -124,6 +132,12 @@ export async function POST(
     }
 
     const body = await request.json();
+
+    const proxied = await forwardToMessagingService(`/messages/${conversationId}`, {
+      method: 'POST',
+      body,
+    });
+    if (proxied) return proxied;
 
     const result = await sendMessage({
       conversationId,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { approveAndReleaseMilestone } from '@/lib/actions/milestones';
+import { forwardToBillingService } from '@/lib/billing/proxy-helper';
 
 export async function POST(
   request: NextRequest,
@@ -17,6 +18,12 @@ export async function POST(
     } catch {
       body = {};
     }
+
+    const proxied = await forwardToBillingService(
+      `/milestones/${encodeURIComponent(id.trim())}/approve`,
+      { method: 'POST', body }
+    );
+    if (proxied) return proxied;
 
     const result = await approveAndReleaseMilestone(id.trim(), {
       feedback: body.feedback,

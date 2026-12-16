@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getJobById, updateJobStatus, updateJobBudget, withdrawJob } from '@/lib/actions/jobs';
 import { createClient } from '@/lib/supabase/server';
+import { forwardToJobsService } from '@/lib/jobs/proxy-helper';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -14,6 +15,12 @@ export async function GET(
     if (!id) {
       return NextResponse.json({ error: 'Job ID is required' }, { status: 400 });
     }
+
+    const proxied = await forwardToJobsService(`/jobs/${encodeURIComponent(id)}`, {
+      method: 'GET',
+      optionalAuth: true,
+    });
+    if (proxied) return proxied;
 
     const { job, source } = await getJobById(id);
 
@@ -87,6 +94,13 @@ export async function PATCH(
     }
 
     const body = await request.json();
+
+    const proxied = await forwardToJobsService(`/jobs/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      requireAuth: true,
+      body,
+    });
+    if (proxied) return proxied;
 
     // 1. Handle Withdraw / Cancel Action
     if (body.action === 'withdraw') {

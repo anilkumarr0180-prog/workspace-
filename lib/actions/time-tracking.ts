@@ -3,6 +3,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { getAdminSupabaseClient } from '@/lib/supabase/admin';
 import { getPublicProfilesMap } from '@/lib/domain/public-profiles';
+import { callTimeTrackingService } from '@/lib/time-tracking/proxy-helper';
 import { ActiveTimerSession, Contract, TimeEntry, Timesheet, WorkDiarySlot } from '@/lib/types';
 import {
   type TimerStopDiscardReason,
@@ -55,6 +56,12 @@ export async function startTimerSession(contractId: string, memo: string = ''): 
       code: 'INVALID_ID',
     };
   }
+
+  const remote = await callTimeTrackingService<TimerSessionResult & Record<string, unknown>>('/timer/start', {
+    method: 'POST',
+    body: { contractId: contractId.trim(), memo: memo?.trim() || '' },
+  });
+  if (remote) return remote;
 
   const supabase = await createClient();
   const {
@@ -122,6 +129,12 @@ export async function startTimerSession(contractId: string, memo: string = ''): 
  * Stop active timer session, calculate authoritative duration, and log completed time entry.
  */
 export async function stopTimerSession(memo?: string): Promise<TimerSessionResult> {
+  const remote = await callTimeTrackingService<TimerSessionResult & Record<string, unknown>>('/timer/stop', {
+    method: 'POST',
+    body: { memo: memo ? memo.trim() : null },
+  });
+  if (remote) return remote;
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -161,6 +174,11 @@ export async function stopTimerSession(memo?: string): Promise<TimerSessionResul
  * Cancel and discard an active timer session without recording billable time.
  */
 export async function discardTimerSession(): Promise<{ success: boolean; error?: string }> {
+  const remote = await callTimeTrackingService<{ success: boolean; error?: string }>('/timer/discard', {
+    method: 'POST',
+  });
+  if (remote) return remote;
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -191,6 +209,13 @@ export async function getActiveTimerSession(): Promise<{
   session?: (ActiveTimerSession & { contractTitle?: string }) | null;
   error?: string;
 }> {
+  const remote = await callTimeTrackingService<{
+    success: boolean;
+    session?: (ActiveTimerSession & { contractTitle?: string }) | null;
+    error?: string;
+  }>('/timer/active', { method: 'GET' });
+  if (remote) return remote;
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -248,6 +273,12 @@ export async function getTimeEntries(contractId: string): Promise<TimeEntriesRes
   if (!contractId || !UUID_REGEX.test(contractId.trim())) {
     return { success: false, entries: [], total: 0, error: 'Invalid contract ID format.' };
   }
+
+  const remote = await callTimeTrackingService<TimeEntriesResult & Record<string, unknown>>(
+    `/time-entries?contractId=${encodeURIComponent(contractId.trim())}`,
+    { method: 'GET' }
+  );
+  if (remote) return remote;
 
   const supabase = await createClient();
   const {
@@ -948,6 +979,17 @@ export async function logManualTime(params: {
   memo: string;
 }): Promise<{ success: boolean; entryId?: string; durationMinutes?: number; error?: string }> {
   try {
+    const remote = await callTimeTrackingService<{
+      success: boolean;
+      entryId?: string;
+      durationMinutes?: number;
+      error?: string;
+    }>('/time-entries/manual', {
+      method: 'POST',
+      body: params,
+    });
+    if (remote) return remote;
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -1001,6 +1043,17 @@ export async function deleteWorkDiarySlot(
   slotId: string
 ): Promise<{ success: boolean; deductedMinutes?: number; error?: string }> {
   try {
+    if (slotId && UUID_REGEX.test(slotId.trim())) {
+      const remote = await callTimeTrackingService<{
+        success: boolean;
+        deductedMinutes?: number;
+        error?: string;
+      }>(`/work-diary/slots/${encodeURIComponent(slotId.trim())}`, {
+        method: 'DELETE',
+      });
+      if (remote) return remote;
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -1074,6 +1127,15 @@ export async function recordWorkDiaryScreenshotSlot(
   if (!contractId || !UUID_REGEX.test(contractId.trim())) {
     return { success: false, error: 'Invalid contract ID format.', code: 'INVALID_ID' };
   }
+
+  const remote = await callTimeTrackingService<RecordScreenshotSlotResult & Record<string, unknown>>(
+    '/work-diary/slots',
+    {
+      method: 'POST',
+      body: input,
+    }
+  );
+  if (remote) return remote;
 
   const supabase = await createClient();
   const {

@@ -6,7 +6,8 @@ export async function proxy(request: NextRequest) {
     request,
   });
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url =
+    process.env.SUPABASE_INTERNAL_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   const publishableKey =
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -15,7 +16,17 @@ export async function proxy(request: NextRequest) {
     return supabaseResponse;
   }
 
+  let cookieName: string | undefined;
+  try {
+    const publicUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || url;
+    const hostPrefix = new URL(publicUrl).hostname.split('.')[0];
+    cookieName = hostPrefix ? `sb-${hostPrefix}-auth-token` : undefined;
+  } catch {
+    cookieName = undefined;
+  }
+
   const supabase = createServerClient(url, publishableKey, {
+    ...(cookieName ? { cookieOptions: { name: cookieName } } : {}),
     cookies: {
       getAll() {
         return request.cookies.getAll();

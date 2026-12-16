@@ -1,0 +1,41 @@
+# Git history and metadata
+.git
+.gitignore
+
+# Dependencies
+node_modules
+**/node_modules
+
+# Next.js generated files
+.next
+**/.next
+out
+build
+
+# Environment variables and secrets
+.env
+.env.*
+.env*
+!.env.example
+
+# Vercel
+.vercel
+
+# Test artifacts
+coverage
+playwright-report
+test-results
+
+# Supabase local temporary files
+supabase/.temp
+
+# Logs and generated files
+*.log
+npm-debug.log*
+*.tsbuildinfo
+.DS_Store
+**/.DS_Store
+
+# Editor and operating-system files
+.vscode
+.idea

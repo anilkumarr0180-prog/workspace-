@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "dom"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@supabase/supabase-js": ["../../node_modules/@supabase/supabase-js"],
+      "@/*": ["../../*"]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "../../lib/payments/**/*.ts",
+    "../../lib/services/payout-engine.ts",
+    "../../lib/services/payment-recovery.ts",
+    "../../lib/stripe.ts",
+    "../../lib/razorpay.ts",
+    "../../lib/supabase/admin.ts",
+    "../../lib/types.ts",
+    "../../packages/shared-types/src/**/*.ts",
+    "../../packages/supabase-kit/src/**/*.ts",
+    "../../packages/service-client/src/**/*.ts"
+  ]
+}

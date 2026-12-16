@@ -193,6 +193,7 @@ function LoginForm() {
     }
 
     setLoading(true);
+    let navigated = false;
 
     try {
       const supabase = createClient();
@@ -265,6 +266,7 @@ function LoginForm() {
                   ? '/client'
                   : '/freelancer';
 
+                navigated = true;
                 router.push(targetPath);
                 router.refresh();
                 return;
@@ -290,7 +292,6 @@ function LoginForm() {
         }
 
         setErrorMessage(safeMsg);
-        setLoading(false);
         return;
       }
 
@@ -322,9 +323,11 @@ function LoginForm() {
           ? '/client'
           : '/freelancer';
 
+        navigated = true;
         router.push(destination);
         router.refresh();
       } else {
+        navigated = true;
         router.push('/');
         router.refresh();
       }
@@ -334,7 +337,10 @@ function LoginForm() {
           ? err.message
           : 'Authentication failed. Please verify your credentials and try again.';
       setErrorMessage(message);
-      setLoading(false);
+    } finally {
+      if (!navigated) {
+        setLoading(false);
+      }
     }
   };
 
