@@ -82,13 +82,15 @@ All **11 Dockerfiles** currently use `FROM node:24-bookworm-slim`:
 - [services/notifications-service/Dockerfile](file:///Users/apple/Desktop/workspace/services/notifications-service/Dockerfile)
 - [services/email-worker/Dockerfile](file:///Users/apple/Desktop/workspace/services/email-worker/Dockerfile)
 
-### Verified `node:24-bookworm-slim` Digests (`docker manifest inspect`)
-- **`linux/amd64` (standard cloud/CI runners)**:
+### Verified `node:24-bookworm-slim` Digests (`docker buildx imagetools inspect`)
+- **Multi-Platform OCI Index (Pinned in all 11 Dockerfiles)**:
+  `node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8`
+- **`linux/amd64` manifest**:
   `node:24-bookworm-slim@sha256:987aaf3d2df4ec9686fff519d7a4f88b30843b1eed8576c14a045db49fcced96`
-- **`linux/arm64` (Apple Silicon / ARM64 nodes)**:
+- **`linux/arm64/v8` manifest**:
   `node:24-bookworm-slim@sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6`
 
-**Recommended Strategy:** Before staging/production builds, pin all 11 Dockerfiles to the `linux/amd64` digest (or multi-arch index digest) via `ARG NODE_BASE_IMAGE=node:24-bookworm-slim@sha256:...` for reproducible builds.
+**Strategy:** All 11 Dockerfiles pin the multi-platform OCI index digest so both Apple Silicon (`linux/arm64`) and cloud Linux (`linux/amd64`) runners resolve their native platform layer reproducibly.
 
 ---
 

@@ -32,10 +32,14 @@ All 11 containers use `node:24-bookworm-slim` images, `restart: unless-stopped`,
 
 > **Production/Staging Port Isolation (`docker-compose.prod.yml`)**: When running with `-f docker-compose.yml -f docker-compose.prod.yml`, host port bindings for `workspace-profiles` through `workspace-notifications` (`4001`–`4008`) are removed (`!reset []`), leaving only `workspace-web` (`3000`) and `workspace-mcp` (`4000`) exposed on the host.
 
-### Apple Silicon (ARM64) Image Compatibility
-All 11 Dockerfiles (`Dockerfile` and `services/*/Dockerfile`) currently pin `node:24-bookworm-slim@sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6`, which is the native **`linux/arm64`** digest:
-- **Apple Silicon Macs (M1/M2/M3/M4)**: Containers build and run natively on ARM64 without emulation.
-- **Intel / `linux/amd64` Hosts & CI Runners**: Before building on `linux/amd64`, update the pinned base-image digest to the `linux/amd64` digest (documented in [Staging Environment Setup](../operations/STAGING_ENVIRONMENT_SETUP.md)).
+### Multi-Platform Image Pinning (`linux/arm64` & `linux/amd64`)
+All 11 Dockerfiles (`Dockerfile` and `services/*/Dockerfile`) pin the official **multi-platform OCI index digest** for `node:24-bookworm-slim`:
+- `node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8`
+- **Apple Silicon Macs (`linux/arm64`)**: Docker automatically resolves the `linux/arm64/v8` manifest and builds natively without emulation.
+- **Cloud Linux Servers (`linux/amd64`)**: Docker automatically resolves the `linux/amd64` manifest. To cross-build an AMD64 image from an Apple Silicon Mac, use Docker Buildx:
+  ```bash
+  docker buildx build --platform linux/amd64 -t workspace-web:amd64 -f Dockerfile .
+  ```
 
 ---
 
