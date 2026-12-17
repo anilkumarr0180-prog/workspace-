@@ -1,0 +1,133 @@
+name: Staging Storage Backup
+
+on:
+  workflow_dispatch:
+  # Daily schedule is prepared below and intentionally disabled
+  # until manual workflow_dispatch testing succeeds.
+  # schedule:
+  #   - cron: "0 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storage-backup-staging
+  cancel-in-progress: false
+
+jobs:
+  backup-staging-storage:
+    name: Backup Staging Supabase Storage
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify required secrets are configured
+        env:
+          SUPABASE_STAGING_S3_ENDPOINT: ${{ secrets.SUPABASE_STAGING_S3_ENDPOINT }}
+          SUPABASE_STAGING_S3_REGION: ${{ secrets.SUPABASE_STAGING_S3_REGION }}
+          SUPABASE_STAGING_S3_ACCESS_KEY_ID: ${{ secrets.SUPABASE_STAGING_S3_ACCESS_KEY_ID }}
+          SUPABASE_STAGING_S3_SECRET_ACCESS_KEY: ${{ secrets.SUPABASE_STAGING_S3_SECRET_ACCESS_KEY }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          for var_name in \
+            SUPABASE_STAGING_S3_ENDPOINT \
+            SUPABASE_STAGING_S3_REGION \
+            SUPABASE_STAGING_S3_ACCESS_KEY_ID \
+            SUPABASE_STAGING_S3_SECRET_ACCESS_KEY \
+            BACKUP_ENCRYPTION_KEY; do
+            if [ -z "${!var_name:-}" ]; then
+              echo "ERROR: Required secret ${var_name} is missing or empty."
+              exit 1
+            fi
+          done
+
+      - name: Verify AWS CLI and GPG availability
+        run: |
+          set -euo pipefail
+          aws --version
+          gpg --version | head -n 2
+
+      - name: Sync all 4 Staging Storage buckets (binary objects)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SUPABASE_STAGING_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SUPABASE_STAGING_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.SUPABASE_STAGING_S3_REGION }}
+          SUPABASE_STAGING_S3_ENDPOINT: ${{ secrets.SUPABASE_STAGING_S3_ENDPOINT }}
+          SUPABASE_STAGING_S3_REGION: ${{ secrets.SUPABASE_STAGING_S3_REGION }}
+        run: |
+          set -euo pipefail
+          SYNC_DIR="/tmp/storage-backup/files"
+          mkdir -p "$SYNC_DIR"
+          echo "SYNC_DIR=${SYNC_DIR}" >> "$GITHUB_ENV"
+
+          for bucket in \
+            avatars \
+            milestone-deliveries \
+            work-diary-screenshots \
+            workspace-message-attachments; do
+            mkdir -p "${SYNC_DIR}/${bucket}"
+            aws s3 sync \
+              "s3://${bucket}" \
+              "${SYNC_DIR}/${bucket}" \
+              --endpoint-url "$SUPABASE_STAGING_S3_ENDPOINT" \
+              --region "$SUPABASE_STAGING_S3_REGION" \
+              --only-show-errors
+
+            count=$(find "${SYNC_DIR}/${bucket}" -type f | wc -l | tr -d ' ')
+            echo "Synced bucket '${bucket}': ${count} object(s)."
+          done
+
+          total_count=$(find "$SYNC_DIR" -type f | wc -l | tr -d ' ')
+          total_size=$(du -sh "$SYNC_DIR" | cut -f1)
+          echo "Total synced objects: ${total_count} | Total uncompressed size: ${total_size}"
+
+      - name: Archive, encrypt with GPG AES-256, and generate SHA-256 checksum
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)
+          TAR_PATH="/tmp/storage-backup/workspace_staging_storage_${TIMESTAMP}.tar.gz"
+          ENC_PATH="${TAR_PATH}.gpg"
+          CHECKSUM_PATH="${ENC_PATH}.sha256"
+
+          tar -czf "$TAR_PATH" -C "$SYNC_DIR" .
+
+          if [ ! -s "$TAR_PATH" ]; then
+            echo "ERROR: Created tar.gz archive is empty."
+            exit 1
+          fi
+
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" | gpg \
+            --batch \
+            --yes \
+            --pinentry-mode loopback \
+            --passphrase-fd 0 \
+            --symmetric \
+            --cipher-algo AES256 \
+            --output "$ENC_PATH" \
+            "$TAR_PATH"
+
+          if [ ! -s "$ENC_PATH" ]; then
+            echo "ERROR: Encrypted archive is missing or empty."
+            exit 1
+          fi
+
+          rm -rf "$SYNC_DIR" "$TAR_PATH"
+          (cd /tmp/storage-backup && sha256sum "$(basename "$ENC_PATH")" > "$(basename "$CHECKSUM_PATH")")
+          echo "Encrypted storage backup and SHA-256 checksum prepared."
+
+      - name: Ensure plaintext files and unencrypted archive are removed
+        if: always()
+        run: |
+          rm -rf /tmp/storage-backup/files /tmp/storage-backup/*.tar.gz
+
+      - name: Upload encrypted storage backup artifact (7-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-storage-backup-${{ github.run_number }}
+          path: |
+            /tmp/storage-backup/*.tar.gz.gpg
+            /tmp/storage-backup/*.tar.gz.gpg.sha256
+          retention-days: 7
+          if-no-files-found: error
