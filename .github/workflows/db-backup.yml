@@ -2,10 +2,8 @@ name: Staging Database Backup
 
 on:
   workflow_dispatch:
-  # Daily schedule (02:00 UTC) is prepared below and intentionally disabled
-  # until manual workflow_dispatch validation succeeds.
-  # schedule:
-  #   - cron: "0 2 * * *"
+  schedule:
+    - cron: "0 2 * * *"
 
 permissions:
   contents: read
