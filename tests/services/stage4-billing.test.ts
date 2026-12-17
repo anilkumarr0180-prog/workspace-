@@ -207,8 +207,8 @@ test('Stage 4.1: Stripe hourly timesheet settlement, mismatch failure, and dupli
   let webhookStatus = 'received';
   let timesheetStatus = 'approved';
   let ledgerInserts = 0;
-  let payoutCalls: string[] = [];
-  let amountToReturn = 50000; // $500.00 in cents (subtotal 500 -> paidAmount 500)
+  const payoutCalls: string[] = [];
+  const amountToReturn = 50000; // $500.00 in cents (subtotal 500 -> paidAmount 500)
 
   const mockAdmin = {
     from: (table: string) => {
