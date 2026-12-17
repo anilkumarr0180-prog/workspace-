@@ -44,7 +44,7 @@ This document outlines the security controls implemented in **Workspace** and th
   - `workspace-email-worker` (`4009`) uses `expose` only and never binds a host port.
 - **Resource Limits**: Containers enforce `mem_limit` (`1024m` for `workspace-web`, `512m` for microservices) and `cpus` (`1.0` / `0.5`) to prevent resource exhaustion.
 - **Build Context Exclusion**: `.dockerignore` excludes `.git`, `.env*` (except `.env.example`), and `supabase/.temp` so secrets are never baked into image layers.
-- **Image Digest Pinning**: All 11 Dockerfiles currently pin `node:24-bookworm-slim@sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6` (the `linux/arm64` digest). Before building on `linux/amd64` cloud or CI runners, update the pinned digest to match the target architecture (see [Staging Environment Setup](../operations/STAGING_ENVIRONMENT_SETUP.md)).
+- **Image Digest Pinning**: All 11 Dockerfiles pin the verified multi-platform OCI index digest `node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8`, supporting both `linux/arm64` and `linux/amd64` with immutable digest pinning.
 
 ---
 

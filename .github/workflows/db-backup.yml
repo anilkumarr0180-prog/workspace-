@@ -1,0 +1,116 @@
+name: Staging Database Backup
+
+on:
+  workflow_dispatch:
+  # Daily schedule (02:00 UTC) is prepared below and intentionally disabled
+  # until manual workflow_dispatch validation succeeds.
+  # schedule:
+  #   - cron: "0 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup-staging
+  cancel-in-progress: false
+
+jobs:
+  backup-staging-db:
+    name: Backup Staging PostgreSQL 17
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify required secrets are configured
+        env:
+          SUPABASE_STAGING_DB_URL: ${{ secrets.SUPABASE_STAGING_DB_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_STAGING_DB_URL" ]; then
+            echo "ERROR: SUPABASE_STAGING_DB_URL secret is missing or empty."
+            exit 1
+          fi
+          if [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
+            echo "ERROR: BACKUP_ENCRYPTION_KEY secret is missing or empty."
+            exit 1
+          fi
+
+      - name: Install PostgreSQL 17 client tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common gnupg ca-certificates
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          pg_dump --version
+
+      - name: Create and validate custom-format PostgreSQL dump (Staging only)
+        env:
+          SUPABASE_STAGING_DB_URL: ${{ secrets.SUPABASE_STAGING_DB_URL }}
+          PGSSLMODE: require
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/db-backup
+          TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)
+          DUMP_PATH="/tmp/db-backup/workspace_staging_${TIMESTAMP}.dump"
+          echo "DUMP_PATH=${DUMP_PATH}" >> "$GITHUB_ENV"
+
+          pg_dump "$SUPABASE_STAGING_DB_URL" \
+            --format=custom \
+            --no-owner \
+            --no-acl \
+            --schema=public \
+            --schema=auth \
+            --schema=storage \
+            --schema=supabase_migrations \
+            --file="$DUMP_PATH"
+
+          if [ ! -s "$DUMP_PATH" ]; then
+            echo "ERROR: Generated dump file is empty."
+            exit 1
+          fi
+
+          pg_restore --list "$DUMP_PATH" > /dev/null
+          echo "Dump structure validated with pg_restore --list."
+
+      - name: Encrypt dump with GPG AES-256 and compute SHA-256 checksum
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          ENC_PATH="${DUMP_PATH}.gpg"
+          CHECKSUM_PATH="${ENC_PATH}.sha256"
+
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" | gpg \
+            --batch \
+            --yes \
+            --pinentry-mode loopback \
+            --passphrase-fd 0 \
+            --symmetric \
+            --cipher-algo AES256 \
+            --output "$ENC_PATH" \
+            "$DUMP_PATH"
+
+          if [ ! -s "$ENC_PATH" ]; then
+            echo "ERROR: Encrypted backup file is missing or empty."
+            exit 1
+          fi
+
+          rm -f "$DUMP_PATH"
+          sha256sum "$ENC_PATH" > "$CHECKSUM_PATH"
+          echo "Encrypted backup and checksum prepared."
+
+      - name: Ensure plaintext dump is removed on any failure
+        if: always()
+        run: |
+          rm -f /tmp/db-backup/*.dump
+
+      - name: Upload encrypted backup artifact (7-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-db-backup-${{ github.run_number }}
+          path: |
+            /tmp/db-backup/*.dump.gpg
+            /tmp/db-backup/*.dump.gpg.sha256
+          retention-days: 7
+          if-no-files-found: error
