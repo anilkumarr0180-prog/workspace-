@@ -83,7 +83,6 @@ class InMemoryMessagingDb {
   }
 
   asUser(userId: string): SupabaseClient {
-    const db = this;
 
     const makeQuery = (table: string) => {
       const filters: Array<{ op: 'eq' | 'in' | 'lt'; col: string; val: unknown }> = [];
@@ -123,14 +122,14 @@ class InMemoryMessagingDb {
 
         if (pendingInsert) {
           if (table === 'messages') {
-            const isParticipant = db.participants.some(
+            const isParticipant = this.participants.some(
               (p) => p.conversation_id === pendingInsert!.conversation_id && p.user_id === userId
             );
             if (!isParticipant || pendingInsert.sender_id !== userId) {
               return { data: [], error: { message: 'RLS violation', code: '42501' } };
             }
             const msg: StoredMessage = {
-              id: db.nextUuid('dddddddd'),
+              id: this.nextUuid('dddddddd'),
               conversation_id: String(pendingInsert.conversation_id),
               sender_id: userId,
               content: String(pendingInsert.content),
@@ -140,8 +139,8 @@ class InMemoryMessagingDb {
               edited_at: null,
               deleted_at: null,
             };
-            db.messages.push(msg);
-            const conv = db.conversations.find((c) => c.id === msg.conversation_id);
+            this.messages.push(msg);
+            const conv = this.conversations.find((c) => c.id === msg.conversation_id);
             if (conv) {
               conv.last_message_at = now;
               conv.updated_at = now;
@@ -153,8 +152,8 @@ class InMemoryMessagingDb {
         if (pendingUpdate) {
           if (table === 'messages') {
             const matched = applyFilters(
-              db.messages.filter((m) =>
-                db.participants.some(
+              this.messages.filter((m) =>
+                this.participants.some(
                   (p) => p.conversation_id === m.conversation_id && p.user_id === userId
                 )
               ) as unknown as Record<string, unknown>[]
@@ -171,7 +170,7 @@ class InMemoryMessagingDb {
 
           if (table === 'proposals') {
             const matched = applyFilters(
-              db.proposals as unknown as Record<string, unknown>[]
+              this.proposals as unknown as Record<string, unknown>[]
             ) as unknown as Array<{ id: string; status: string }>;
             for (const p of matched) {
               Object.assign(p, pendingUpdate);
@@ -182,31 +181,31 @@ class InMemoryMessagingDb {
 
         let source: Record<string, unknown>[] = [];
         if (table === 'conversation_participants') {
-          source = db.participants.filter((p) =>
-            db.participants.some(
+          source = this.participants.filter((p) =>
+            this.participants.some(
               (mine) => mine.conversation_id === p.conversation_id && mine.user_id === userId
             )
           ) as unknown as Record<string, unknown>[];
         } else if (table === 'messages') {
-          source = db.messages.filter((m) =>
-            db.participants.some(
+          source = this.messages.filter((m) =>
+            this.participants.some(
               (p) => p.conversation_id === m.conversation_id && p.user_id === userId
             )
           ) as unknown as Record<string, unknown>[];
         } else if (table === 'proposals') {
-          source = db.proposals.filter((p) => {
+          source = this.proposals.filter((p) => {
             if (p.freelancer_id === userId) return true;
-            const job = db.jobs.find((j) => j.id === p.job_id);
+            const job = this.jobs.find((j) => j.id === p.job_id);
             return job?.client_id === userId;
           }) as unknown as Record<string, unknown>[];
         } else if (table === 'jobs') {
-          source = db.jobs as unknown as Record<string, unknown>[];
+          source = this.jobs as unknown as Record<string, unknown>[];
         } else if (table === 'notifications') {
-          source = db.notifications.filter(
+          source = this.notifications.filter(
             (n) => n.user_id === userId
           ) as unknown as Record<string, unknown>[];
         } else if (table === 'public_profiles') {
-          source = db.profiles.map((p) => ({
+          source = this.profiles.map((p) => ({
             id: p.id,
             username: p.username,
             full_name: p.full_name,
@@ -287,16 +286,16 @@ class InMemoryMessagingDb {
         const now = new Date().toISOString();
 
         if (fn === 'create_or_get_proposal_conversation') {
-          const prop = db.proposals.find((p) => p.id === args.p_proposal_id);
+          const prop = this.proposals.find((p) => p.id === args.p_proposal_id);
           if (!prop) return { data: null, error: { message: 'Proposal not found', code: 'P0002' } };
-          const job = db.jobs.find((j) => j.id === prop.job_id);
+          const job = this.jobs.find((j) => j.id === prop.job_id);
           if (!job || (prop.freelancer_id !== userId && job.client_id !== userId)) {
             return { data: null, error: { message: 'Unauthorized', code: '42501' } };
           }
-          let conv = db.conversations.find((c) => c.proposal_id === prop.id);
+          let conv = this.conversations.find((c) => c.proposal_id === prop.id);
           if (!conv) {
             conv = {
-              id: db.nextUuid('eeeeeeee'),
+              id: this.nextUuid('eeeeeeee'),
               created_by: userId,
               job_id: job.id,
               proposal_id: prop.id,
@@ -306,25 +305,25 @@ class InMemoryMessagingDb {
               created_at: now,
               updated_at: now,
             };
-            db.conversations.push(conv);
-            db.participants.push(
-              { id: db.nextUuid('ffffffff'), conversation_id: conv.id, user_id: job.client_id, last_read_at: now },
-              { id: db.nextUuid('ffffffff'), conversation_id: conv.id, user_id: prop.freelancer_id, last_read_at: now }
+            this.conversations.push(conv);
+            this.participants.push(
+              { id: this.nextUuid('ffffffff'), conversation_id: conv.id, user_id: job.client_id, last_read_at: now },
+              { id: this.nextUuid('ffffffff'), conversation_id: conv.id, user_id: prop.freelancer_id, last_read_at: now }
             );
           }
           return { data: conv.id, error: null };
         }
 
         if (fn === 'create_or_get_contract_conversation') {
-          const contract = db.contracts.find((c) => c.id === args.p_contract_id);
+          const contract = this.contracts.find((c) => c.id === args.p_contract_id);
           if (!contract) return { data: null, error: { message: 'Contract not found', code: 'P0002' } };
           if (contract.client_id !== userId && contract.freelancer_id !== userId) {
             return { data: null, error: { message: 'Unauthorized', code: '42501' } };
           }
-          let conv = db.conversations.find((c) => c.contract_id === contract.id);
+          let conv = this.conversations.find((c) => c.contract_id === contract.id);
           if (!conv) {
             conv = {
-              id: db.nextUuid('eeeeeeee'),
+              id: this.nextUuid('eeeeeeee'),
               created_by: userId,
               job_id: contract.job_id,
               proposal_id: null,
@@ -334,10 +333,10 @@ class InMemoryMessagingDb {
               created_at: now,
               updated_at: now,
             };
-            db.conversations.push(conv);
-            db.participants.push(
-              { id: db.nextUuid('ffffffff'), conversation_id: conv.id, user_id: contract.client_id, last_read_at: now },
-              { id: db.nextUuid('ffffffff'), conversation_id: conv.id, user_id: contract.freelancer_id, last_read_at: now }
+            this.conversations.push(conv);
+            this.participants.push(
+              { id: this.nextUuid('ffffffff'), conversation_id: conv.id, user_id: contract.client_id, last_read_at: now },
+              { id: this.nextUuid('ffffffff'), conversation_id: conv.id, user_id: contract.freelancer_id, last_read_at: now }
             );
           }
           return { data: conv.id, error: null };
@@ -345,12 +344,12 @@ class InMemoryMessagingDb {
 
         if (fn === 'create_or_get_direct_conversation') {
           const recipientId = String(args.p_recipient_id);
-          const recipientExists = db.profiles.some((p) => p.id === recipientId);
+          const recipientExists = this.profiles.some((p) => p.id === recipientId);
           if (!recipientExists) {
             return { data: null, error: { message: 'Recipient not found', code: 'P0002' } };
           }
           const conv: StoredConversation = {
-            id: db.nextUuid('eeeeeeee'),
+            id: this.nextUuid('eeeeeeee'),
             created_by: userId,
             job_id: null,
             proposal_id: null,
@@ -360,29 +359,29 @@ class InMemoryMessagingDb {
             created_at: now,
             updated_at: now,
           };
-          db.conversations.push(conv);
-          db.participants.push(
-            { id: db.nextUuid('ffffffff'), conversation_id: conv.id, user_id: userId, last_read_at: now },
-            { id: db.nextUuid('ffffffff'), conversation_id: conv.id, user_id: recipientId, last_read_at: now }
+          this.conversations.push(conv);
+          this.participants.push(
+            { id: this.nextUuid('ffffffff'), conversation_id: conv.id, user_id: userId, last_read_at: now },
+            { id: this.nextUuid('ffffffff'), conversation_id: conv.id, user_id: recipientId, last_read_at: now }
           );
           return { data: conv.id, error: null };
         }
 
         if (fn === 'get_inbox_conversations') {
           const limit = Number(args.p_limit || 20);
-          const mine = db.conversations
+          const mine = this.conversations
             .filter((c) =>
-              db.participants.some((p) => p.conversation_id === c.id && p.user_id === userId)
+              this.participants.some((p) => p.conversation_id === c.id && p.user_id === userId)
             )
             .sort((a, b) =>
               String(b.last_message_at ?? '').localeCompare(String(a.last_message_at ?? ''))
             );
 
           const sliced = mine.slice(0, limit).map((c) => {
-            const part = db.participants.find(
+            const part = this.participants.find(
               (p) => p.conversation_id === c.id && p.user_id === userId
             );
-            const unread = db.messages.filter(
+            const unread = this.messages.filter(
               (m) =>
                 m.conversation_id === c.id &&
                 m.sender_id !== userId &&
@@ -399,7 +398,7 @@ class InMemoryMessagingDb {
         }
 
         if (fn === 'mark_conversation_read') {
-          const part = db.participants.find(
+          const part = this.participants.find(
             (p) => p.conversation_id === args.p_conversation_id && p.user_id === userId
           );
           if (!part) return { data: null, error: { message: 'Unauthorized', code: '42501' } };
@@ -409,7 +408,7 @@ class InMemoryMessagingDb {
 
         if (fn === 'send_notification') {
           const notif: StoredNotification = {
-            id: db.nextUuid('99999999'),
+            id: this.nextUuid('99999999'),
             user_id: String(args.p_user_id),
             type: String(args.p_type),
             title: String(args.p_title),
@@ -418,7 +417,7 @@ class InMemoryMessagingDb {
             metadata: (args.p_metadata as Record<string, unknown>) || {},
             created_at: now,
           };
-          db.notifications.push(notif);
+          this.notifications.push(notif);
           return { data: notif.id, error: null };
         }
 

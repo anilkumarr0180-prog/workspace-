@@ -569,7 +569,7 @@ export async function getUpcomingMeetingsWithClient(
 
   const nowMs = Date.now();
   const seenMeetingIds = new Set<string>();
-  let meetings: ManagedMeeting[] = [];
+  const meetings: ManagedMeeting[] = [];
 
   for (const r of typedRows) {
     const m = mapNotificationToMeeting(r, profiles);

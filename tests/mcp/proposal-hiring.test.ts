@@ -89,7 +89,6 @@ class InMemoryMarketplaceDb {
   }
 
   asUser(userId: string): SupabaseClient {
-    const db = this;
 
     const makeQuery = (table: string) => {
       const filters: Array<{ op: 'eq' | 'in' | 'not_in'; col: string; val: unknown }> = [];
@@ -134,7 +133,7 @@ class InMemoryMarketplaceDb {
         if (pendingInsert) {
           if (table === 'proposals') {
             const row: StoredProposal = {
-              id: db.nextUuid('bbbbbbbb'),
+              id: this.nextUuid('bbbbbbbb'),
               job_id: String(pendingInsert.job_id),
               freelancer_id: String(pendingInsert.freelancer_id),
               bid_amount: Number(pendingInsert.bid_amount),
@@ -153,7 +152,7 @@ class InMemoryMarketplaceDb {
               created_at: now,
               updated_at: now,
             };
-            db.proposals.push(row);
+            this.proposals.push(row);
             return { data: [row], error: null, count: 1 };
           }
         }
@@ -161,7 +160,7 @@ class InMemoryMarketplaceDb {
         if (pendingUpdate) {
           if (table === 'proposals') {
             const matched = applyFilters(
-              db.proposals as unknown as Record<string, unknown>[]
+              this.proposals as unknown as Record<string, unknown>[]
             ) as unknown as StoredProposal[];
             for (const p of matched) {
               Object.assign(p, pendingUpdate, { updated_at: now });
@@ -172,25 +171,25 @@ class InMemoryMarketplaceDb {
 
         let source: Record<string, unknown>[] = [];
         if (table === 'jobs') {
-          source = db.jobs as unknown as Record<string, unknown>[];
+          source = this.jobs as unknown as Record<string, unknown>[];
         } else if (table === 'proposals') {
           // Simulate RLS proposals_select_involved
-          source = db.proposals.filter((p) => {
+          source = this.proposals.filter((p) => {
             if (p.freelancer_id === userId) return true;
-            const job = db.jobs.find((j) => j.id === p.job_id);
+            const job = this.jobs.find((j) => j.id === p.job_id);
             return job?.client_id === userId;
           }) as unknown as Record<string, unknown>[];
         } else if (table === 'contracts') {
-          source = db.contracts.filter(
+          source = this.contracts.filter(
             (c) => c.freelancer_id === userId || c.client_id === userId
           ) as unknown as Record<string, unknown>[];
         } else if (table === 'profiles') {
-          source = db.profiles.filter((p) => p.id === userId) as unknown as Record<
+          source = this.profiles.filter((p) => p.id === userId) as unknown as Record<
             string,
             unknown
           >[];
         } else if (table === 'public_profiles') {
-          source = db.profiles.map((p) => ({
+          source = this.profiles.map((p) => ({
             id: p.id,
             username: p.username,
             full_name: p.full_name,
@@ -206,7 +205,7 @@ class InMemoryMarketplaceDb {
             earnings_tier: null,
           }));
         } else if (table === 'company_members') {
-          source = db.companyMembers as unknown as Record<string, unknown>[];
+          source = this.companyMembers as unknown as Record<string, unknown>[];
         } else if (table === 'mcp_grant_revocations') {
           source = [];
         }
@@ -288,9 +287,9 @@ class InMemoryMarketplaceDb {
       rpc: async (fn: string, args: Record<string, unknown>) => {
         const now = new Date().toISOString();
         if (fn === 'toggle_proposal_shortlist') {
-          const p = db.proposals.find((x) => x.id === args.p_proposal_id);
+          const p = this.proposals.find((x) => x.id === args.p_proposal_id);
           if (!p) return { data: null, error: { message: 'Proposal not found', code: 'P0002' } };
-          const job = db.jobs.find((j) => j.id === p.job_id);
+          const job = this.jobs.find((j) => j.id === p.job_id);
           if (job?.client_id !== userId) {
             return { data: null, error: { message: 'Unauthorized', code: '42501' } };
           }
@@ -301,9 +300,9 @@ class InMemoryMarketplaceDb {
         }
 
         if (fn === 'decline_proposal') {
-          const p = db.proposals.find((x) => x.id === args.p_proposal_id);
+          const p = this.proposals.find((x) => x.id === args.p_proposal_id);
           if (!p) return { data: null, error: { message: 'Proposal not found', code: 'P0002' } };
-          const job = db.jobs.find((j) => j.id === p.job_id);
+          const job = this.jobs.find((j) => j.id === p.job_id);
           if (job?.client_id !== userId) {
             return { data: null, error: { message: 'Unauthorized', code: '42501' } };
           }
@@ -314,9 +313,9 @@ class InMemoryMarketplaceDb {
         }
 
         if (fn === 'set_proposal_notes') {
-          const p = db.proposals.find((x) => x.id === args.p_proposal_id);
+          const p = this.proposals.find((x) => x.id === args.p_proposal_id);
           if (!p) return { data: null, error: { message: 'Proposal not found', code: 'P0002' } };
-          const job = db.jobs.find((j) => j.id === p.job_id);
+          const job = this.jobs.find((j) => j.id === p.job_id);
           if (job?.client_id !== userId) {
             return { data: null, error: { message: 'Unauthorized', code: '42501' } };
           }
@@ -326,14 +325,14 @@ class InMemoryMarketplaceDb {
         }
 
         if (fn === 'create_contract_offer') {
-          const p = db.proposals.find((x) => x.id === args.p_proposal_id);
+          const p = this.proposals.find((x) => x.id === args.p_proposal_id);
           if (!p) return { data: null, error: { message: 'Proposal not found', code: '23503' } };
-          const job = db.jobs.find((j) => j.id === p.job_id);
+          const job = this.jobs.find((j) => j.id === p.job_id);
           if (!job || job.client_id !== userId) {
             return { data: null, error: { message: 'Unauthorized', code: '42501' } };
           }
-          const contractId = db.nextUuid('cccccccc');
-          db.contracts.push({
+          const contractId = this.nextUuid('cccccccc');
+          this.contracts.push({
             id: contractId,
             proposal_id: p.id,
             job_id: job.id,
@@ -363,7 +362,7 @@ class InMemoryMarketplaceDb {
         }
 
         if (fn === 'accept_contract_offer') {
-          const c = db.contracts.find((x) => x.id === args.p_contract_id);
+          const c = this.contracts.find((x) => x.id === args.p_contract_id);
           if (!c) return { data: null, error: { message: 'Contract not found', code: '23503' } };
           if (c.freelancer_id !== userId) {
             return { data: null, error: { message: 'Unauthorized', code: '42501' } };
@@ -374,7 +373,7 @@ class InMemoryMarketplaceDb {
           c.status = 'active';
           c.offer_accepted_at = now;
           c.updated_at = now;
-          const p = db.proposals.find((x) => x.id === c.proposal_id);
+          const p = this.proposals.find((x) => x.id === c.proposal_id);
           if (p) {
             p.status = 'accepted';
             p.updated_at = now;
@@ -383,7 +382,7 @@ class InMemoryMarketplaceDb {
         }
 
         if (fn === 'decline_contract_offer') {
-          const c = db.contracts.find((x) => x.id === args.p_contract_id);
+          const c = this.contracts.find((x) => x.id === args.p_contract_id);
           if (!c) return { data: null, error: { message: 'Contract not found', code: '23503' } };
           if (c.freelancer_id !== userId) {
             return { data: null, error: { message: 'Unauthorized', code: '42501' } };

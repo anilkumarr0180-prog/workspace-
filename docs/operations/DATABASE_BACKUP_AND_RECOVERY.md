@@ -1,56 +1,53 @@
-# Workspace Database Backup and Disaster Recovery Runbook
+# Database Backup and Recovery Runbook
 
-> **Scope:** Next.js 16 + 10 Dockerized Node.js 24 microservices sharing Supabase PostgreSQL 17, Supabase Auth, Supabase Storage, and PostgreSQL RLS.
-> **Policy:** Never commit secrets, connection strings with passwords, or dump files to Git. Store all backups encrypted at rest.
+> **Scope:** Workspace PostgreSQL 17 database, Supabase Auth (`auth` schema), and Supabase Storage buckets.
+> **Important:** Automated off-host backup scripts and Point-in-Time Recovery (PITR) are **Not verified** as active in this repository. Restore procedures documented below have **Not been tested** in an automated DR drill unless performed manually by an operator.
 
 ---
 
-## 1. Verified Architecture vs. Recommendations
+## 1. Database Backup Concepts (Beginner-Friendly)
 
-| Component | Verified in Repository | Recommendation / Operational Assumption |
+A complete backup of Workspace requires **two** separate parts:
+1. **PostgreSQL Database Backup**: Saves your tables, users (`auth.users`), Row-Level Security (RLS) policies, and Storage metadata (`storage.objects`).
+2. **Supabase Storage Object Backup**: Saves the actual uploaded files (avatars, chat attachments, work-diary screenshots). **A PostgreSQL dump does NOT include the actual files stored in Storage buckets.**
+
+### Key Terms
+- **RPO (Recovery Point Objective)**: Maximum acceptable amount of data loss measured in time (e.g., 24 hours with daily backups).
+- **RTO (Recovery Time Objective)**: Maximum acceptable downtime to restore service.
+- **Logical Backup (`pg_dump`)**: Exports SQL/archive files that can be restored into any PostgreSQL 17 database.
+- **Physical Backup / PITR**: Continuous disk-level snapshots + Write-Ahead Log (WAL) archiving managed by Supabase Cloud.
+
+---
+
+## 2. Verified Configuration vs. Unverified / Unimplemented Items
+
+| Component | Verified in Repository | Status / Notes |
 | :--- | :--- | :--- |
-| **PostgreSQL Engine** | `major_version = 17` ([supabase/config.toml](file:///Users/apple/Desktop/workspace/supabase/config.toml#L43)), local DB port `54322`, API `54321`. | Match `pg_dump` / `pg_restore` major version (`17.x`) in all backup/recovery runners. |
-| **Schema & Migrations** | `51` versioned SQL migrations in `supabase/migrations/` (`20261022000001` – `20261204000001`) managed via Supabase CLI. | Never edit applied migrations; only append forward migrations or restore full snapshots. |
-| **Database Extensions & Vault** | Uses `pg_cron`, `pg_net`, and Supabase Vault (`app_cron_secret`, `app_worker_url`). | Document Vault re-seeding after logical restores, as Vault keys are environment-specific. |
-| **Supabase Auth** | `auth.users` / `auth.identities` linked by foreign keys to `public.profiles` and downstream tables. | Back up `auth` schema alongside `public` when performing logical dumps, or use Supabase physical backups. |
-| **Supabase Storage** | Uses buckets `avatars` (public), `workspace-message-attachments` (private, signed URLs), and `work-diary-screenshots`. | Back up **both** `storage.*` metadata tables AND the underlying S3/object-store blobs. |
-| **Point-in-Time Recovery (PITR)** | **Not verified as enabled** (depends on Supabase Cloud Pro+ PITR add-on). | Verify PITR status in Supabase Dashboard before assuming sub-daily RPO. |
+| **PostgreSQL Version** | `major_version = 17` ([supabase/config.toml](../../supabase/config.toml#L43)), local DB port `54322` | Match `pg_dump` / `pg_restore` v17 when running manual dumps. |
+| **Migrations** | `51` SQL files in `supabase/migrations/` | Forward-only via `supabase db push`. |
+| **Vault & Cron** | `pg_cron`, `pg_net`, Vault keys `app_cron_secret`, `app_worker_url` | Vault secrets are environment-specific and must be re-seeded after a restore. |
+| **Storage Buckets** | `avatars` (public), `workspace-message-attachments` (private), `work-diary-screenshots` | Must be backed up separately from PostgreSQL. |
+| **Supabase Cloud Daily Backups / PITR** | **Not verified** | Depends on Supabase Cloud plan (Pro + PITR add-on). Verify in **Supabase Dashboard -> Database -> Backups**. |
+| **Automated Off-Host Backup Cron / CI** | **Not implemented** in repository | No backup automation script or GitHub Action exists in the repo. |
+| **Tested Restore Drill** | **Not verified / Untested** | Commands below follow standard PostgreSQL 17 / Supabase CLI practices and must be tested in a staging/recovery project before relying on them. |
 
 ---
 
-## 2. Backup Frequency, Retention, Encryption, and Access Restrictions
+## 3. PostgreSQL Backup Options
 
-### Recommended Schedule & Retention
-- **Staging**:
-  - Daily logical schema + data dump (`pg_dump`), retained **7–14 days**.
-  - Pre-migration snapshot before every `supabase db push`.
-- **Production**:
-  - **Platform-managed physical backup / PITR** (if enabled on Supabase Pro+): continuous WAL archiving + daily base backups, **7–30 days** retention depending on compliance requirements.
-  - **Independent logical backup** (`pg_dump` custom format `-Fc`): daily automated job to encrypted object storage (S3/GCS with SSE-KMS), retained **30 days** (daily) + **90 days** (weekly).
-  - **Storage object sync**: daily incremental sync (`rclone` / `aws s3 sync`) to a separate-region versioned bucket.
+### Option A: Supabase Cloud Platform Backups (Verify in Dashboard)
+- Supabase Cloud Pro plans include automated daily backups; Point-in-Time Recovery (PITR) requires the PITR add-on.
+- **Action**: Log in to **Supabase Dashboard -> Database -> Backups** for your Production project to verify whether daily backups or PITR are enabled.
 
-### Encryption & Access Control
-- **At Rest**: Encrypt all dump artifacts with KMS-managed keys or `age` / `gpg` before uploading off-host.
-- **In Transit**: Enforce `sslmode=require` (or `verify-full`) for all `pg_dump` / `psql` / `pg_restore` connections.
-- **Least Privilege**: Restrict backup bucket access to a dedicated backup IAM role; deny `s3:DeleteObject` to application/CI roles; restrict restore credentials to senior DBAs/SREs with MFA.
-
----
-
-## 3. PostgreSQL Schema and Data Backup Procedures
-
-### 3.1 Using Supabase CLI (Logical Schema + Data)
+### Option B: Manual Logical Backup via Supabase CLI
 ```bash
-# 1. Dump roles, schema, and data separately (recommended for clean cross-env restore)
 supabase db dump --db-url "$SUPABASE_DB_URL" -f roles.sql --role-only
 supabase db dump --db-url "$SUPABASE_DB_URL" -f schema.sql
 supabase db dump --db-url "$SUPABASE_DB_URL" -f data.sql --data-only --use-copy
 ```
 
-### 3.2 Using PostgreSQL `pg_dump` (Custom Format for Selective Restore)
-Use PostgreSQL 17 client tooling to match `major_version = 17`:
-
+### Option C: Manual Logical Backup via `pg_dump` (PostgreSQL 17)
 ```bash
-# Full logical backup of public, auth, storage, and extensions schemas in custom format
 pg_dump "$SUPABASE_DB_URL" \
   --format=custom \
   --no-owner \
@@ -60,18 +57,41 @@ pg_dump "$SUPABASE_DB_URL" \
   --schema=storage \
   --file="workspace_$(date -u +%Y%m%dT%H%M%SZ).dump"
 ```
+> **Security:** Never commit `.sql` or `.dump` files to Git, never store unencrypted dumps on shared drives, encrypt dump artifacts before off-host storage, and enforce `sslmode=require` for remote database connections.
 
-> **Note:** On local Docker Supabase, `supabase_db_workspace` holds the named Docker volume `supabase_db_workspace`. Never run `docker volume rm` or `supabase db reset` on an environment holding unbacked-up data.
+### Local Supabase Backup & Data Preservation
+- Local Supabase stores PostgreSQL data in the `supabase_db_workspace` Docker volume (port `54322`).
+- **Never** run `supabase db reset`, `docker volume rm`, or `docker compose down -v` on a local database containing data you need to keep.
+- To stop local Supabase safely without deleting data, run `supabase stop`.
+- To take a manual local backup before risky schema work, use `supabase db dump --local -f local_backup.sql` (or `pg_dump` against local port `54322`).
 
 ---
 
-## 4. Database Restoration into a Separate Recovery Environment
+## 4. Backing Up Supabase Storage Objects
 
-**Rule:** Always restore into a **separate recovery database or staging project** first, verify data integrity and RLS, and only then cut over or promote. Never overwrite a live production database in place without a verified pre-restore snapshot.
+PostgreSQL backups only save `storage.buckets` and `storage.objects` metadata rows—not the actual files.
+
+Workspace uses three Storage buckets:
+1. `avatars` (public profile photos)
+2. `workspace-message-attachments` (private chat files served via signed URLs)
+3. `work-diary-screenshots` (hourly time-tracking screenshots)
+
+Because `[storage.s3_protocol]` is enabled in `supabase/config.toml`, you can sync objects to an encrypted, versioned S3-compatible backup bucket using the AWS CLI:
 
 ```bash
-# 1. Provision a clean target recovery database (e.g., new Supabase project or isolated Postgres 17 instance)
-# 2. Apply Supabase migrations first if restoring data-only, OR restore full custom dump:
+aws s3 sync "s3://${SOURCE_STORAGE_BUCKET}" "s3://${BACKUP_STORAGE_BUCKET}/$(date -u +%Y-%m-%d)/" \
+  --endpoint-url "$SUPABASE_S3_ENDPOINT"
+```
+*(Storage sync automation is currently **Not implemented** in this repository.)*
+
+---
+
+## 5. Database Recovery and Restoration
+
+> **Golden Rule:** Always restore into a **separate recovery database or staging project** first. Never overwrite a live production database in place without a verified pre-restore snapshot.
+
+### Restoring a `pg_dump` Custom Archive
+```bash
 pg_restore \
   --dbname="$RECOVERY_DB_URL" \
   --no-owner \
@@ -81,82 +101,27 @@ pg_restore \
   workspace_YYYYMMDDTHHMMSSZ.dump
 ```
 
-If restoring from Supabase CLI split dumps (`roles.sql`, `schema.sql`, `data.sql`):
+### Restoring Split Supabase CLI Dumps
 ```bash
 psql "$RECOVERY_DB_URL" -v ON_ERROR_STOP=1 -f roles.sql
 psql "$RECOVERY_DB_URL" -v ON_ERROR_STOP=1 -f schema.sql
 psql "$RECOVERY_DB_URL" -v ON_ERROR_STOP=1 -f data.sql
 ```
 
-After restore:
-1. Run `ANALYZE;` on `public` tables.
-2. Verify `supabase_migrations.schema_migrations` matches the `51` migrations in `supabase/migrations/`.
-3. Re-seed environment-specific Vault secrets (`app_cron_secret`, `app_worker_url`) — never restore production secrets into staging.
+### Important Auth & Vault Notes After Restore
+- `public.profiles` and downstream tables (`jobs`, `proposals`, `contracts`, `messages`, `timesheets`) reference `auth.users(id)`. Always restore `auth` alongside `public`.
+- Users may need to sign in again if `auth.sessions` / `auth.refresh_tokens` are from an older snapshot.
+- Re-seed environment-specific Supabase Vault secrets (`app_cron_secret`, `app_worker_url`)—never copy production secrets into staging.
 
 ---
 
-## 5. Preserving and Restoring Supabase Storage Objects
+## 6. Safe Recovery Checklist
 
-PostgreSQL dumps **only** preserve `storage.buckets` and `storage.objects` metadata rows — **not** the binary files.
+Run these checks against the **recovery environment** before routing any user traffic:
 
-### Verified Buckets
-- `avatars` (public user profile images)
-- `workspace-message-attachments` (private chat attachments accessed via signed URLs)
-- `work-diary-screenshots` (hourly time-tracking screenshots)
-
-### Backup & Restore Procedure
-1. **Backup**: Sync objects via Supabase S3 protocol (`[storage.s3_protocol]` in `supabase/config.toml`) or Supabase Storage API to an encrypted, versioned backup bucket:
-   ```bash
-   aws s3 sync "s3://${SOURCE_STORAGE_BUCKET}" "s3://${BACKUP_STORAGE_BUCKET}/$(date -u +%Y-%m-%d)/" \
-     --endpoint-url "$SUPABASE_S3_ENDPOINT"
-   ```
-2. **Restore**: Restore `storage.buckets` and `storage.objects` rows in PostgreSQL **and** sync files back to the target project's S3 storage endpoint with matching bucket names and object keys (`<conversationId>/...`, `<userId>/...`, `<contractId>/...`).
-3. **Verify**: Confirm `workspace-message-attachments` remains **private** (`public = false`) and signed URL generation works for authorized participants only.
-
----
-
-## 6. Auth-Related Recovery Considerations
-
-- **`auth.users` & Foreign Keys**: `public.profiles` and downstream tables (`jobs`, `proposals`, `contracts`, `messages`, `time_entries`, `timesheets`) reference `auth.users(id)`. Restoring `public` without `auth` breaks foreign keys and RLS `auth.uid()` checks.
-- **Sessions & Refresh Tokens**: Restoring `auth.sessions` and `auth.refresh_tokens` from an older snapshot may invalidate users who rotated passwords or logged in after the backup timestamp. Plan for users to re-authenticate after a disaster recovery cutover.
-- **JWT Signing Keys & OAuth**: If restoring into a new Supabase project, JWT secrets and OAuth callback URLs (`site_url`, `additional_redirect_urls` in `supabase/config.toml`) must be updated to match the recovery environment before bringing `workspace-web` and `workspace-mcp` online.
-
----
-
-## 7. Migration Recovery and Rollback Limitations
-
-- **Forward-Only Migrations**: Supabase CLI (`supabase db push`) tracks applied versions in `supabase_migrations.schema_migrations` and does not automatically execute `down` migrations.
-- **Destructive DDL**: `DROP TABLE`, `DROP COLUMN`, or `TRUNCATE` cannot be reversed by re-running migrations; recovery requires restoring from a pre-migration snapshot or PITR.
-- **Data-Altering Migrations**: Always take a pre-migration snapshot before deploying migrations that backfill or transform financial tables (`payment_attempts`, `payment_ledger`, `webhook_events`, `timesheets`, `payouts`).
-- **Safe Rollback Pattern**:
-  1. Deploy backward-compatible schema changes (additive columns/tables) before application cutover.
-  2. If a release fails, roll back application containers (`workspace-web` + microservices) first while keeping additive schema intact.
-  3. Only restore database snapshots if data corruption occurred.
-
----
-
-## 8. Point-in-Time Recovery (PITR) Requirements & Limitations
-
-- **Plan Dependency (Unverified / Plan-Dependent)**: PITR is **not** available on Supabase Free or base Pro plans without the PITR add-on enabled. Do not assume PITR is active without confirming in **Supabase Dashboard -> Database -> Backups**.
-- **Without PITR (Daily Snapshots Only)**:
-  - **RPO**: Up to **24 hours** (data between the last daily snapshot and the incident may be lost).
-  - **RTO**: 30–120 minutes depending on database size and Storage object volume.
-- **With PITR Enabled**:
-  - **RPO**: Seconds to ~2 minutes (WAL archiving interval).
-  - **Limitation**: PITR restores the entire PostgreSQL instance to a specific timestamp; Storage binary blobs are **not** rolled back by PostgreSQL PITR and must be reconciled separately.
-
----
-
-## 9. Post-Recovery Verification Checklist
-
-Run against the recovery environment **before** routing user traffic:
-
-- [ ] **Authentication**: Sign in with test client and freelancer accounts; verify `/client` and `/freelancer` load without redirect loops and `auth.uid()` resolves.
-- [ ] **RLS & Isolation**: Verify unauthenticated requests return `401` and cross-user reads/writes on `proposals`, `contracts`, `messages`, and `timesheets` are denied (`403`/`404`).
-- [ ] **Profiles & Storage**: Load `/freelancers` and `/freelancers/[username]`; verify `avatars` images load.
-- [ ] **Jobs & Saved Jobs**: Verify `/api/jobs`, `/api/categories`, and `/api/saved-jobs` return expected counts and items.
-- [ ] **Proposals & Contracts**: Verify proposal listing, contract details, and milestone states match pre-incident expectations.
-- [ ] **Messaging & Attachments**: Open a conversation, verify message history, and confirm `workspace-message-attachments` signed URLs work for participants and fail for non-participants.
-- [ ] **Time Tracking**: Verify `active_timer_sessions`, `time_entries`, `work_diary_slots`, and `timesheets` totals match, and `work-diary-screenshots` load.
-- [ ] **Billing & Ledger**: Verify `payment_attempts`, `payment_ledger`, `webhook_events`, and `payouts` row counts and balances; confirm `workspace-billing` `/ready` returns `200` and webhook signature checks reject invalid signatures (`400`).
-- [ ] **Background Workers**: Confirm `workspace-email-worker` `/health` is `ok` and Vault `app_cron_secret` matches `CRON_SECRET` if `pg_cron` is active.
+- [ ] **Migrations**: Confirm `supabase_migrations.schema_migrations` matches the `51` migrations in `supabase/migrations/`.
+- [ ] **Authentication**: Sign in as a test client and test freelancer; verify `/client` and `/freelancer` load without redirect loops.
+- [ ] **RLS Isolation**: Confirm unauthenticated API requests return `401` and cross-user access to `proposals`, `contracts`, `messages`, and `timesheets` is blocked.
+- [ ] **Storage Objects**: Confirm `avatars` images load, `work-diary-screenshots` appear, and `workspace-message-attachments` remains **private** (`public = false`) with working signed URLs.
+- [ ] **Billing & Ledger**: Verify row counts in `payment_attempts`, `payment_ledger`, `webhook_events`, and `payouts`, and test `/api/health`.
+- [ ] **Email Worker / Vault**: Confirm `app_cron_secret` in Vault matches `CRON_SECRET` (or `workspace-email-worker` `/health` returns `ok`).
