@@ -86,6 +86,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
 
       - name: Verify lockfile and install service dependencies
         working-directory: services/${{ matrix.service }}
