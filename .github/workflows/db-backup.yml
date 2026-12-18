@@ -95,7 +95,7 @@ jobs:
           fi
 
           rm -f "$DUMP_PATH"
-          sha256sum "$ENC_PATH" > "$CHECKSUM_PATH"
+          (cd /tmp/db-backup && sha256sum "$(basename "$ENC_PATH")" > "$(basename "$CHECKSUM_PATH")")
           echo "Encrypted backup and checksum prepared."
 
       - name: Ensure plaintext dump is removed on any failure

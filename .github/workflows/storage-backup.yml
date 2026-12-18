@@ -60,11 +60,20 @@ jobs:
           mkdir -p "$SYNC_DIR"
           echo "SYNC_DIR=${SYNC_DIR}" >> "$GITHUB_ENV"
 
+          # Supabase S3 endpoint requires path-style addressing
+          aws configure set default.s3.addressing_style path
+
+          empty_buckets=""
           for bucket in \
             avatars \
             milestone-deliveries \
             work-diary-screenshots \
             workspace-message-attachments; do
+            aws s3api head-bucket \
+              --bucket "$bucket" \
+              --endpoint-url "$SUPABASE_STAGING_S3_ENDPOINT" \
+              --region "$SUPABASE_STAGING_S3_REGION"
+
             mkdir -p "${SYNC_DIR}/${bucket}"
             aws s3 sync \
               "s3://${bucket}" \
@@ -74,12 +83,22 @@ jobs:
               --only-show-errors
 
             count=$(find "${SYNC_DIR}/${bucket}" -type f | wc -l | tr -d ' ')
-            echo "Synced bucket '${bucket}': ${count} object(s)."
+            bytes=$(du -sb "${SYNC_DIR}/${bucket}" | cut -f1)
+            echo "Synced bucket '${bucket}': ${count} object(s), ${bytes} byte(s)."
+            if [ "$count" -eq 0 ]; then
+              echo "::warning::Bucket '${bucket}' is empty (0 objects)."
+              empty_buckets="${empty_buckets} ${bucket}"
+            fi
           done
 
           total_count=$(find "$SYNC_DIR" -type f | wc -l | tr -d ' ')
-          total_size=$(du -sh "$SYNC_DIR" | cut -f1)
-          echo "Total synced objects: ${total_count} | Total uncompressed size: ${total_size}"
+          total_bytes=$(du -sb "$SYNC_DIR" | cut -f1)
+          echo "Total synced objects: ${total_count} | Total uncompressed size: ${total_bytes} byte(s)."
+
+          if [ "$total_count" -eq 0 ]; then
+            echo "ERROR: All 4 Staging Storage buckets returned 0 objects (empty_buckets:${empty_buckets}). Refusing to upload an empty backup."
+            exit 1
+          fi
 
       - name: Archive, encrypt with GPG AES-256, and generate SHA-256 checksum
         env:
