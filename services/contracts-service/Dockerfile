@@ -4,9 +4,9 @@ FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4f
 
 WORKDIR /app
 
-COPY services/contracts-service/package.json ./services/contracts-service/package.json
+COPY services/contracts-service/package.json services/contracts-service/package-lock.json ./services/contracts-service/
 
-RUN npm install --prefix services/contracts-service --no-audit --no-fund
+RUN npm ci --omit=dev --prefix services/contracts-service --no-audit --no-fund
 
 FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runner
 

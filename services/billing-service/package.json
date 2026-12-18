@@ -11,7 +11,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",
     "razorpay": "^2.9.8",
-    "stripe": "^23.2.0",
+    "stripe": "23.2.0",
     "tsx": "^4.21.0",
     "zod": "^4.2.0"
   },
