@@ -5,10 +5,10 @@ FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4f
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-COPY services/email-worker/package.json ./services/email-worker/package.json
+COPY services/email-worker/package.json services/email-worker/package-lock.json ./services/email-worker/
 
 RUN npm ci --omit=dev \
-  && npm install --prefix services/email-worker --no-audit --no-fund tsx
+  && npm ci --omit=dev --prefix services/email-worker --no-audit --no-fund
 
 FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runner
 

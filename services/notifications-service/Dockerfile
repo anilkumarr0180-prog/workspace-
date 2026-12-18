@@ -5,10 +5,10 @@ FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4f
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-COPY services/notifications-service/package.json ./services/notifications-service/package.json
+COPY services/notifications-service/package.json services/notifications-service/package-lock.json ./services/notifications-service/
 
 RUN npm ci --omit=dev \
-  && npm install --prefix services/notifications-service --no-audit --no-fund tsx
+  && npm ci --omit=dev --prefix services/notifications-service --no-audit --no-fund
 
 FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runner
 
