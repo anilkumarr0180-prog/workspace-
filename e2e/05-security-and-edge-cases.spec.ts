@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
-import { createTestUser, deleteTestUser, loginViaUI, adminClient, SUPABASE_URL, ANON_KEY } from './helpers';
+import { createTestUser, deleteTestUserIfNoLedger, loginViaUI, adminClient, SUPABASE_URL, ANON_KEY } from './helpers';
 import { payoutEngine } from '../lib/services/payout-engine';
 
 test.describe('Phase 7: Payment and Security Edge Cases Verification', () => {
@@ -119,6 +119,7 @@ test.describe('Phase 7: Payment and Security Edge Cases Verification', () => {
 
   test.afterAll(async () => {
     if (contractAId) {
+      await adminClient.from('payment_attempts').delete().eq('contract_id', contractAId);
       await adminClient.from('payment_ledger').delete().eq('contract_id', contractAId);
       await adminClient.from('payout_transfers').delete().eq('contract_id', contractAId);
       await adminClient.from('contract_milestones').delete().eq('contract_id', contractAId);
@@ -126,9 +127,9 @@ test.describe('Phase 7: Payment and Security Edge Cases Verification', () => {
       await adminClient.from('contracts').delete().eq('id', contractAId);
     }
     await adminClient.from('freelancer_payout_profiles').delete().eq('user_id', freelancerA.id);
-    if (clientA?.id) await deleteTestUser(clientA.id);
-    if (clientB?.id) await deleteTestUser(clientB.id);
-    if (freelancerA?.id) await deleteTestUser(freelancerA.id);
+    if (clientA?.id) await deleteTestUserIfNoLedger(clientA.id);
+    if (clientB?.id) await deleteTestUserIfNoLedger(clientB.id);
+    if (freelancerA?.id) await deleteTestUserIfNoLedger(freelancerA.id);
   });
 
   test('7.1 Freelancer cannot approve their own milestone (Self-Approval Rejection)', async () => {
@@ -224,12 +225,31 @@ test.describe('Phase 7: Payment and Security Edge Cases Verification', () => {
   });
 
   test('7.7 Duplicate payment attempt on timesheet does not corrupt ledger', async () => {
+    const orderId = `order_edge_${Date.now()}`;
+    const paymentId = `pay_edge_first_${Date.now()}`;
+    const signature = `sig_edge_${Date.now()}`;
+
+    const { error: attemptErr } = await adminClient.from('payment_attempts').insert({
+      contract_id: contractAId,
+      timesheet_id: timesheetAId,
+      billing_type: 'timesheet',
+      client_id: clientA.id,
+      provider: 'razorpay',
+      environment: 'test',
+      razorpay_order_id: orderId,
+      amount: 50,
+      amount_subunits: 5000,
+      currency: 'USD',
+      status: 'created',
+    });
+    expect(attemptErr).toBeNull();
+
     // Fund timesheet first time via service role
     const { data: firstPayment, error: firstErr } = await adminClient.rpc('fund_timesheet_with_payment', {
       p_timesheet_id: timesheetAId,
-      p_razorpay_payment_id: `pay_edge_first_${Date.now()}`,
-      p_razorpay_order_id: `order_edge_${Date.now()}`,
-      p_razorpay_signature: `sig_edge_${Date.now()}`,
+      p_razorpay_payment_id: paymentId,
+      p_razorpay_order_id: orderId,
+      p_razorpay_signature: signature,
       p_amount_subunits: 5000,
       p_currency: 'USD',
       p_environment: 'test',
@@ -239,17 +259,18 @@ test.describe('Phase 7: Payment and Security Edge Cases Verification', () => {
     expect(firstPayment?.status).toBe('paid');
 
     // Attempt second payment with duplicate parameters
-    const { data: secondPayment } = await adminClient.rpc('fund_timesheet_with_payment', {
+    const { data: secondPayment, error: secondErr } = await adminClient.rpc('fund_timesheet_with_payment', {
       p_timesheet_id: timesheetAId,
-      p_razorpay_payment_id: `pay_edge_second_${Date.now()}`,
-      p_razorpay_order_id: `order_edge_dup_${Date.now()}`,
-      p_razorpay_signature: `sig_edge_dup_${Date.now()}`,
+      p_razorpay_payment_id: paymentId,
+      p_razorpay_order_id: orderId,
+      p_razorpay_signature: signature,
       p_amount_subunits: 5000,
       p_currency: 'USD',
       p_environment: 'test',
     });
 
     // Procedure returns existing row idempotently without error
+    expect(secondErr).toBeNull();
     expect(secondPayment?.status).toBe('paid');
   });
 

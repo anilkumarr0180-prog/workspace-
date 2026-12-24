@@ -330,6 +330,8 @@ export async function createJobWithClient(
   error?: string;
   code?: string;
 }> {
+  const resolvedStatus = input.status ?? 'published';
+
   const perm = await verifyClientHiringPermission(
     supabase,
     userId,
@@ -346,7 +348,7 @@ export async function createJobWithClient(
     fixedAmount: input.fixedAmount,
     budgetMin: input.budgetMin,
     budgetMax: input.budgetMax,
-    status: input.status,
+    status: resolvedStatus,
   });
   if (!budgetCheck.ok) {
     return {
@@ -376,7 +378,7 @@ export async function createJobWithClient(
   }
 
   const categoryId = await resolveCategoryId(supabase, input.category);
-  if (input.status === 'published' && !categoryId) {
+  if (resolvedStatus === 'published' && !categoryId) {
     return {
       success: false,
       error: 'Unable to resolve a valid job category for publication.',
@@ -397,7 +399,7 @@ export async function createJobWithClient(
       budget_max: budgetCheck.budgetMax,
       experience_level: input.experienceLevel,
       duration: input.duration,
-      status: input.status,
+      status: resolvedStatus,
     })
     .select()
     .single();

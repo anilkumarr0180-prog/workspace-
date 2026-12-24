@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { createTestUser, deleteTestUser, loginViaUI, adminClient } from './helpers';
+import { createTestUser, deleteTestUser, fillControlledInput, loginViaUI, adminClient } from './helpers';
 
-test.describe('Phase 4: Job and Contract Workflow', () => {
+test.describe.serial('Phase 4: Job and Contract Workflow', () => {
   let clientUser: Awaited<ReturnType<typeof createTestUser>>;
   let freelancerUser: Awaited<ReturnType<typeof createTestUser>>;
   let createdJobId: string | null = null;
@@ -13,14 +13,22 @@ test.describe('Phase 4: Job and Contract Workflow', () => {
   });
 
   test.afterAll(async () => {
+    const deleteWhere = async (table: string, column: string, value: string) => {
+      const { error } = await adminClient.from(table).delete().eq(column, value);
+      if (error) {
+        throw new Error(
+          `[E2E CLEANUP ERROR]: Failed to delete from "${table}" (${column}=${value}): ${error.message}`
+        );
+      }
+    };
+
     if (createdContractId) {
-      await adminClient.from('payment_ledger').delete().eq('contract_id', createdContractId);
-      await adminClient.from('contract_milestones').delete().eq('contract_id', createdContractId);
-      await adminClient.from('contracts').delete().eq('id', createdContractId);
+      await deleteWhere('contract_milestones', 'contract_id', createdContractId);
+      await deleteWhere('contracts', 'id', createdContractId);
     }
     if (createdJobId) {
-      await adminClient.from('proposals').delete().eq('job_id', createdJobId);
-      await adminClient.from('jobs').delete().eq('id', createdJobId);
+      await deleteWhere('proposals', 'job_id', createdJobId);
+      await deleteWhere('jobs', 'id', createdJobId);
     }
     if (clientUser?.id) await deleteTestUser(clientUser.id);
     if (freelancerUser?.id) await deleteTestUser(freelancerUser.id);
@@ -35,11 +43,17 @@ test.describe('Phase 4: Job and Contract Workflow', () => {
     const ts = Date.now();
     const jobTitle = `E2E High Performance Web App ${ts}`;
 
-    await page.fill('#postJobTitleInput', jobTitle);
-    await page.fill(
-      '#postJobDescTextarea',
-      'Comprehensive enterprise web application requiring Next.js, TypeScript, and high throughput payment engine with automated escrow.'
-    );
+    const descText =
+      'Comprehensive enterprise web application requiring Next.js, TypeScript, and high throughput payment engine with automated escrow.';
+
+    await fillControlledInput(page, '#postJobTitleInput', jobTitle);
+    await fillControlledInput(page, '#postJobDescTextarea', descText);
+    await fillControlledInput(page, '#skillsTagInput', 'Next.js');
+    await page.click('button:has-text("Add Skill")');
+    await fillControlledInput(page, '#fixedBudgetValueInput', '3500');
+
+    // Re-verify title survived any late hydration before submitting
+    await expect(page.locator('#postJobTitleInput')).toHaveValue(jobTitle);
 
     // Submit Job
     await page.click('button[type="submit"]:has-text("Review & Post Job")');
@@ -72,7 +86,7 @@ test.describe('Phase 4: Job and Contract Workflow', () => {
     await expect(page.locator('h1')).toContainText(/E2E High Performance Web App/);
 
     // Click Apply Now button
-    const applyBtn = page.locator('button:has-text("Apply Now")');
+    const applyBtn = page.getByRole('button', { name: 'Apply Now' }).first();
     await expect(applyBtn).toBeVisible({ timeout: 10000 });
     await applyBtn.click();
 
@@ -88,14 +102,10 @@ test.describe('Phase 4: Job and Contract Workflow', () => {
     // Submit proposal
     await page.click('button:has-text("Submit Proposal")');
 
-    // Verify confirmation inside modal
-    await expect(page.locator('body')).toContainText(/Proposal Sent Successfully/i, { timeout: 10000 });
-
-    // Close modal
-    await page.click('button:has-text("Close")');
-
-    // Verify button shows submitted status
-    await expect(page.locator('button:has-text("Proposal Submitted")')).toBeVisible({ timeout: 5000 });
+    // Verify submitted status in UI
+    await expect(
+      page.getByText('Proposal Already Submitted')
+    ).toBeVisible({ timeout: 10000 });
 
     // Database verification
     const { data: propRow } = await adminClient
@@ -121,22 +131,26 @@ test.describe('Phase 4: Job and Contract Workflow', () => {
     await expect(proposalsTab).toBeVisible({ timeout: 10000 });
     await proposalsTab.click();
 
-    // Find the Review Proposal button and open review modal
-    const reviewBtn = page.locator('button:has-text("Review Proposal")').first();
+    // Find the Review button and open review modal
+    const reviewBtn = page.getByRole('button', { name: 'Review', exact: true }).first();
     await expect(reviewBtn).toBeVisible({ timeout: 10000 });
     await reviewBtn.click();
 
-    // In modal, advance state machine: Mark as Under Review -> Accept Offer
+    // In modal, advance state machine: Mark as Under Review -> Hire / Make Offer -> Send Formal Offer
     const underReviewBtn = page.locator('[role="dialog"] button:has-text("Mark as Under Review")');
     if (await underReviewBtn.isVisible({ timeout: 3000 })) {
       await underReviewBtn.click();
     }
 
-    const acceptOfferBtn = page.locator('[role="dialog"] button:has-text("Accept Offer")');
-    await expect(acceptOfferBtn).toBeVisible({ timeout: 5000 });
-    await acceptOfferBtn.click();
+    const hireOfferBtn = page.locator('[role="dialog"]').getByRole('button', { name: 'Hire / Make Offer' });
+    await expect(hireOfferBtn).toBeVisible({ timeout: 5000 });
+    await hireOfferBtn.click();
 
-    // Verify contract created atomically in PostgreSQL via trigger
+    const sendFormalOfferBtn = page.getByRole('button', { name: 'Send Formal Offer' });
+    await expect(sendFormalOfferBtn).toBeVisible({ timeout: 5000 });
+    await sendFormalOfferBtn.click();
+
+    // Verify contract offer created in PostgreSQL
     await expect.poll(async () => {
       const { data: contractRow } = await adminClient
         .from('contracts')
@@ -149,7 +163,7 @@ test.describe('Phase 4: Job and Contract Workflow', () => {
         createdContractId = contractRow.id;
       }
       return contractRow?.status;
-    }, { timeout: 10000 }).toBe('active');
+    }, { timeout: 10000 }).toBe('pending_offer');
 
     expect(createdContractId).toBeTruthy();
   });

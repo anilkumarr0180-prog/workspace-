@@ -88,8 +88,6 @@ export default function GlobalTimerPill({
 
     let isMounted = true;
     (async () => {
-      if (fetchInFlightRef.current) return;
-      fetchInFlightRef.current = true;
       try {
         const res = await getActiveTimerSession();
         if (isMounted && res.success) {
@@ -101,8 +99,6 @@ export default function GlobalTimerPill({
         }
       } catch {
         // Non-fatal
-      } finally {
-        fetchInFlightRef.current = false;
       }
     })();
 

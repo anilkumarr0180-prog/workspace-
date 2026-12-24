@@ -865,3 +865,50 @@ test('Web MCP Handler: Claude two-step create_job publish -> list_my_jobs -> upd
   assert.equal(closeDone.structuredContent.closed, true);
   assert.equal(closeDone.structuredContent.status, 'cancelled');
 });
+
+test('createJobWithClient: omitted status defaults to published while preserving explicit draft and published', async () => {
+  const { client, jobs } = makeInMemoryJobSupabase({
+    userId: 'client-status-default',
+    canHire: true,
+  });
+
+  const baseInput = {
+    description:
+      'Build a reliable TypeScript and Next.js service with clean validation and database integration.',
+    category: 'Web Development',
+    skills: ['TypeScript'],
+    experienceLevel: 'expert' as const,
+    projectType: 'fixed' as const,
+    fixedAmount: 3500,
+    duration: '1_to_3_months' as const,
+  };
+
+  // 1. Omitted status defaults to 'published'
+  const omittedRes = await createJobWithClient(client, 'client-status-default', {
+    ...baseInput,
+    title: 'Omitted Status Defaults To Published',
+  } as Parameters<typeof createJobWithClient>[2]);
+  assert.equal(omittedRes.success, true);
+  assert.equal(omittedRes.status, 'published');
+  assert.equal(jobs.find((j) => j.id === omittedRes.job?.id)?.status, 'published');
+
+  // 2. Explicit 'draft' remains 'draft'
+  const draftRes = await createJobWithClient(client, 'client-status-default', {
+    ...baseInput,
+    title: 'Explicit Draft Remains Draft',
+    status: 'draft',
+  });
+  assert.equal(draftRes.success, true);
+  assert.equal(draftRes.status, 'draft');
+  assert.equal(jobs.find((j) => j.id === draftRes.job?.id)?.status, 'draft');
+
+  // 3. Explicit 'published' remains 'published'
+  const publishedRes = await createJobWithClient(client, 'client-status-default', {
+    ...baseInput,
+    title: 'Explicit Published Remains Published',
+    status: 'published',
+  });
+  assert.equal(publishedRes.success, true);
+  assert.equal(publishedRes.status, 'published');
+  assert.equal(jobs.find((j) => j.id === publishedRes.job?.id)?.status, 'published');
+});

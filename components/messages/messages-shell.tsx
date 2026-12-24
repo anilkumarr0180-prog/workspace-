@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import { Conversation, Message } from '@/lib/types';
 import MessagesInbox from './messages-inbox';
 import ChatWindow from './chat-window';
@@ -25,6 +25,7 @@ export default function MessagesShell({
   currentUserName,
 }: MessagesShellProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [conversations, setConversations] = useState<Conversation[]>(() => {
     if (initialConversation && !initialConversations.some((c) => c.id === initialConversation.id)) {
       return [initialConversation, ...initialConversations];
@@ -54,6 +55,16 @@ export default function MessagesShell({
   useEffect(() => {
     activeConversationIdRef.current = activeConversationId;
   }, [activeConversationId]);
+
+  // Reset optimistic activeConversationId when returning to /messages (e.g. via Next.js <Activity> restore or browser Back)
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    if (pathname === '/messages' && !selectedConversationId) {
+      setActiveConversationId(undefined);
+      setActiveConversation(undefined);
+    }
+  }
 
   // Sync active conversation during render when prop changes
   const [prevSelectedId, setPrevSelectedId] = useState(selectedConversationId);

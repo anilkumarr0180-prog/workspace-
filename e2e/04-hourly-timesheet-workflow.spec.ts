@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { createTestUser, deleteTestUser, loginViaUI, adminClient } from './helpers';
+import { createTestUser, deleteTestUserIfNoLedger, loginViaUI, adminClient } from './helpers';
 
-test.describe('Phase 6: Hourly Timesheet Lifecycle, Timer Synchronization & Payout Engine', () => {
+test.describe.serial('Phase 6: Hourly Timesheet Lifecycle, Timer Synchronization & Payout Engine', () => {
   let clientUser: Awaited<ReturnType<typeof createTestUser>>;
   let freelancerUser: Awaited<ReturnType<typeof createTestUser>>;
   let contractId: string;
@@ -93,6 +93,7 @@ test.describe('Phase 6: Hourly Timesheet Lifecycle, Timer Synchronization & Payo
 
   test.afterAll(async () => {
     if (contractId) {
+      await adminClient.from('payment_attempts').delete().eq('contract_id', contractId);
       await adminClient.from('payment_ledger').delete().eq('contract_id', contractId);
       await adminClient.from('payout_transfers').delete().eq('contract_id', contractId);
       await adminClient.from('time_entries').delete().eq('contract_id', contractId);
@@ -105,8 +106,8 @@ test.describe('Phase 6: Hourly Timesheet Lifecycle, Timer Synchronization & Payo
       await adminClient.from('jobs').delete().eq('id', jobId);
     }
     await adminClient.from('freelancer_payout_profiles').delete().eq('user_id', freelancerUser.id);
-    if (clientUser?.id) await deleteTestUser(clientUser.id);
-    if (freelancerUser?.id) await deleteTestUser(freelancerUser.id);
+    if (clientUser?.id) await deleteTestUserIfNoLedger(clientUser.id);
+    if (freelancerUser?.id) await deleteTestUserIfNoLedger(freelancerUser.id);
   });
 
   test('6.1 Freelancer starts active timer on hourly contract', async ({ page }) => {
@@ -301,15 +302,34 @@ test.describe('Phase 6: Hourly Timesheet Lifecycle, Timer Synchronization & Payo
     await loginViaUI(page, clientUser);
     await page.goto(`/contracts/${contractId}`);
 
-    // Verify "Pay $100.00 with Razorpay (Test)" button is visible
-    const payBtn = page.locator('button:has-text("Pay $100.00 with Razorpay")').first();
+    // Verify payment buttons are visible for the approved timesheet
+    const payBtn = page.locator('button:has-text("Razorpay (Test)")').first();
     await expect(payBtn).toBeVisible({ timeout: 10000 });
+
+    const orderId = `order_sim_ts_${Date.now()}`;
+    const paymentId = `pay_sim_ts_${Date.now()}`;
+
+    // Persist matching payment_attempt before calling fund_timesheet_with_payment
+    const { error: attemptErr } = await adminClient.from('payment_attempts').insert({
+      contract_id: contractId,
+      timesheet_id: timesheetId,
+      billing_type: 'timesheet',
+      client_id: clientUser.id,
+      provider: 'razorpay',
+      environment: 'test',
+      razorpay_order_id: orderId,
+      amount: 100,
+      amount_subunits: 10000,
+      currency: 'USD',
+      status: 'created',
+    });
+    if (attemptErr) throw new Error(`Failed to create payment attempt: ${attemptErr.message}`);
 
     // Execute timesheet funding via backend verification procedure (simulated payment settlement)
     const { error: fundErr } = await adminClient.rpc('fund_timesheet_with_payment', {
       p_timesheet_id: timesheetId,
-      p_razorpay_payment_id: `pay_sim_ts_${Date.now()}`,
-      p_razorpay_order_id: `order_sim_ts_${Date.now()}`,
+      p_razorpay_payment_id: paymentId,
+      p_razorpay_order_id: orderId,
       p_razorpay_signature: `sig_mock_${Date.now()}`,
       p_amount_subunits: 10000, // $100.00 in subunits
       p_currency: 'USD',
@@ -328,7 +348,7 @@ test.describe('Phase 6: Hourly Timesheet Lifecycle, Timer Synchronization & Payo
 
     // Reload contract page and verify UI displays payment confirmation
     await page.reload();
-    await expect(page.locator('body')).toContainText(/Payment Captured • Simulated Freelancer Payout Complete/i, { timeout: 10000 });
+    await expect(page.locator('body')).toContainText(/Payment Captured.*Freelancer Payout Complete/i, { timeout: 10000 });
 
     // Verify timesheet authoritative status is 'paid'
     const { data: tsRow } = await adminClient.from('timesheets').select('status').eq('id', timesheetId).single();

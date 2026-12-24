@@ -732,7 +732,9 @@ function FreelancerTimeTrackingContent() {
                 <label htmlFor="contract-selector" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                   Hourly Project
                 </label>
-                {data && data.eligibleContracts.length === 0 ? (
+                {loading ? (
+                  <div className="h-[42px] w-full bg-slate-100 animate-pulse rounded-xl border border-slate-200" />
+                ) : data && data.eligibleContracts.length === 0 ? (
                   <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-800 flex items-start gap-2.5">
                     <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     <div className="space-y-2">

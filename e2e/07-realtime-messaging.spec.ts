@@ -118,11 +118,23 @@ test.describe('Real-Time Messaging System E2E Suite', () => {
     await clientPage.goto(`/messages/${conversationId}`);
     await freelancerPage.goto(`/messages/${conversationId}`);
 
-    // Verify chat UI loaded on both sides
-    await expect(clientPage.locator('#messages-inbox-header')).toBeVisible({ timeout: 15000 });
-    await expect(freelancerPage.locator('#messages-inbox-header')).toBeVisible({ timeout: 15000 });
+    // Verify chat UI loaded on both sides:
+    // On desktop/tablet (>= 768px), the inbox sidebar and chat window are both visible;
+    // on mobile (< 768px), navigating to /messages/:id shows only the active chat view.
+    const isMobile = (clientPage.viewportSize()?.width ?? 1440) < 768;
+    if (isMobile) {
+      await expect(clientPage.locator('#messages-inbox-header')).toBeHidden();
+      await expect(freelancerPage.locator('#messages-inbox-header')).toBeHidden();
+    } else {
+      await expect(clientPage.locator('#messages-inbox-header')).toBeVisible({ timeout: 15000 });
+      await expect(freelancerPage.locator('#messages-inbox-header')).toBeVisible({ timeout: 15000 });
+    }
 
-    // Verify conversation participant details
+    // Verify conversation participant details and message composer are visible
+    await expect(clientPage.locator('#chat-participant-name')).toBeVisible({ timeout: 15000 });
+    await expect(freelancerPage.locator('#chat-participant-name')).toBeVisible({ timeout: 15000 });
+    await expect(clientPage.locator('#chat-message-textarea')).toBeVisible({ timeout: 15000 });
+    await expect(freelancerPage.locator('#chat-message-textarea')).toBeVisible({ timeout: 15000 });
     await expect(clientPage.locator('#chat-participant-name')).toContainText(freelancerUser.fullName);
     await expect(freelancerPage.locator('#chat-participant-name')).toContainText(clientUser.fullName);
 
@@ -177,16 +189,18 @@ test.describe('Real-Time Messaging System E2E Suite', () => {
     await mobilePage.goto('/messages');
     await expect(mobilePage.locator('#messages-inbox-header')).toBeVisible({ timeout: 15000 });
 
-    // Open conversation
+    // Open conversation and wait for route navigation to settle before toggling back
     const convCard = mobilePage.locator(`button:has-text("${clientUser.fullName}")`).first();
     await expect(convCard).toBeVisible({ timeout: 10000 });
     await convCard.click();
+    await expect(mobilePage).toHaveURL(new RegExp(`/messages/${conversationId}`), { timeout: 10000 });
 
     // Chat header should now be visible on mobile
     await expect(mobilePage.locator('#back-to-inbox-button').first()).toBeVisible({ timeout: 10000 });
 
     // Click back button to return to inbox
     await mobilePage.locator('#back-to-inbox-button').first().click();
+    await expect(mobilePage).toHaveURL(/\/messages$/, { timeout: 10000 });
     await expect(mobilePage.locator('#messages-inbox-header').first()).toBeVisible({ timeout: 10000 });
 
     await mobileContext.close();
