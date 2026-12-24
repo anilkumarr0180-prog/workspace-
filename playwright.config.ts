@@ -1,5 +1,8 @@
+import { loadEnvConfig } from '@next/env';
 import { defineConfig, devices } from '@playwright/test';
 import { assertSafeTestEnvironment } from './e2e/safety';
+
+loadEnvConfig(process.cwd());
 
 /**
  * E2E Environment Pre-flight Safety Guard.

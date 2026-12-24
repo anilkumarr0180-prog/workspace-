@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { getAdminSupabaseClient } from '@/lib/supabase/admin';
+import { getPublicProfilesMap } from '@/lib/domain/public-profiles';
 import { createNotification } from '@/lib/actions/notifications';
 import type {
   Message,
@@ -484,6 +485,31 @@ export async function getConversations(
       }
     }
 
+    // Fetch public profile summaries for all participants and message senders (cross-user profiles RLS-safe)
+    const convUserIds: string[] = [];
+    for (const raw of slicedConversations as unknown as DbConversationRow[]) {
+      for (const p of raw.conversation_participants || []) {
+        if (p.user_id) convUserIds.push(p.user_id);
+      }
+    }
+    for (const msg of latestMessageMap.values()) {
+      if (msg.senderId) convUserIds.push(msg.senderId);
+    }
+    const publicProfilesMap = await getPublicProfilesMap(supabase, convUserIds);
+
+    for (const [convId, msg] of latestMessageMap.entries()) {
+      if (msg.senderName === 'Participant') {
+        const pub = publicProfilesMap.get(msg.senderId);
+        if (pub) {
+          latestMessageMap.set(convId, {
+            ...msg,
+            senderName: pub.fullName || 'Participant',
+            senderAvatar: msg.senderAvatar || pub.avatarUrl,
+          });
+        }
+      }
+    }
+
     // 4. Map and format conversations
     const mapped: Conversation[] = (slicedConversations as unknown as DbConversationRow[]).map(
       (raw) => {
@@ -494,28 +520,34 @@ export async function getConversations(
 
         const participants: ConversationParticipant[] = (
           raw.conversation_participants || []
-        ).map((p) => ({
-          id: p.id,
-          conversationId: p.conversation_id,
-          userId: p.user_id,
-          fullName: p.profiles?.full_name || 'User',
-          avatarUrl: p.profiles?.avatar_url || null,
-          username: p.profiles?.username || 'user',
-          title: p.profiles?.title || null,
-          activeMode: p.profiles?.active_mode,
-          lastReadAt: p.last_read_at,
-          joinedAt: p.joined_at,
-        }));
+        ).map((p) => {
+          const pub = publicProfilesMap.get(p.user_id);
+          return {
+            id: p.id,
+            conversationId: p.conversation_id,
+            userId: p.user_id,
+            fullName: p.profiles?.full_name || pub?.fullName || 'User',
+            avatarUrl: p.profiles?.avatar_url || pub?.avatarUrl || null,
+            username: p.profiles?.username || pub?.username || 'user',
+            title: p.profiles?.title || pub?.title || null,
+            activeMode: p.profiles?.active_mode,
+            lastReadAt: p.last_read_at,
+            joinedAt: p.joined_at,
+          };
+        });
 
+        const otherPub = otherParticipantRow
+          ? publicProfilesMap.get(otherParticipantRow.user_id)
+          : undefined;
         const otherParticipant: ConversationParticipant | undefined = otherParticipantRow
           ? {
               id: otherParticipantRow.id,
               conversationId: otherParticipantRow.conversation_id,
               userId: otherParticipantRow.user_id,
-              fullName: otherParticipantRow.profiles?.full_name || 'Participant',
-              avatarUrl: otherParticipantRow.profiles?.avatar_url || null,
-              username: otherParticipantRow.profiles?.username || 'participant',
-              title: otherParticipantRow.profiles?.title || null,
+              fullName: otherParticipantRow.profiles?.full_name || otherPub?.fullName || 'Participant',
+              avatarUrl: otherParticipantRow.profiles?.avatar_url || otherPub?.avatarUrl || null,
+              username: otherParticipantRow.profiles?.username || otherPub?.username || 'participant',
+              title: otherParticipantRow.profiles?.title || otherPub?.title || null,
               activeMode: otherParticipantRow.profiles?.active_mode,
               lastReadAt: otherParticipantRow.last_read_at,
               joinedAt: otherParticipantRow.joined_at,
@@ -663,6 +695,9 @@ export async function getConversationDetails(
       return { success: false, error: 'Unauthorized to view this conversation' };
     }
 
+    const participantIds = (typedRow.conversation_participants || []).map((p) => p.user_id);
+    const publicProfilesMap = await getPublicProfilesMap(supabase, participantIds);
+
     const myParticipant = typedRow.conversation_participants?.find((p) => p.user_id === user.id);
     const otherParticipantRow = typedRow.conversation_participants?.find(
       (p) => p.user_id !== user.id
@@ -670,28 +705,34 @@ export async function getConversationDetails(
 
     const participants: ConversationParticipant[] = (
       typedRow.conversation_participants || []
-    ).map((p) => ({
-      id: p.id,
-      conversationId: p.conversation_id,
-      userId: p.user_id,
-      fullName: p.profiles?.full_name || 'User',
-      avatarUrl: p.profiles?.avatar_url || null,
-      username: p.profiles?.username || 'user',
-      title: p.profiles?.title || null,
-      activeMode: p.profiles?.active_mode,
-      lastReadAt: p.last_read_at,
-      joinedAt: p.joined_at,
-    }));
+    ).map((p) => {
+      const pub = publicProfilesMap.get(p.user_id);
+      return {
+        id: p.id,
+        conversationId: p.conversation_id,
+        userId: p.user_id,
+        fullName: p.profiles?.full_name || pub?.fullName || 'User',
+        avatarUrl: p.profiles?.avatar_url || pub?.avatarUrl || null,
+        username: p.profiles?.username || pub?.username || 'user',
+        title: p.profiles?.title || pub?.title || null,
+        activeMode: p.profiles?.active_mode,
+        lastReadAt: p.last_read_at,
+        joinedAt: p.joined_at,
+      };
+    });
 
+    const otherPub = otherParticipantRow
+      ? publicProfilesMap.get(otherParticipantRow.user_id)
+      : undefined;
     const otherParticipant: ConversationParticipant | undefined = otherParticipantRow
       ? {
           id: otherParticipantRow.id,
           conversationId: otherParticipantRow.conversation_id,
           userId: otherParticipantRow.user_id,
-          fullName: otherParticipantRow.profiles?.full_name || 'Participant',
-          avatarUrl: otherParticipantRow.profiles?.avatar_url || null,
-          username: otherParticipantRow.profiles?.username || 'participant',
-          title: otherParticipantRow.profiles?.title || null,
+          fullName: otherParticipantRow.profiles?.full_name || otherPub?.fullName || 'Participant',
+          avatarUrl: otherParticipantRow.profiles?.avatar_url || otherPub?.avatarUrl || null,
+          username: otherParticipantRow.profiles?.username || otherPub?.username || 'participant',
+          title: otherParticipantRow.profiles?.title || otherPub?.title || null,
           activeMode: otherParticipantRow.profiles?.active_mode,
           lastReadAt: otherParticipantRow.last_read_at,
           joinedAt: otherParticipantRow.joined_at,
@@ -880,16 +921,20 @@ export async function getMessages(
       }
     }
 
+    const senderIds = (chronological as unknown as DbMessageRow[]).map((row) => row.sender_id);
+    const senderProfilesMap = await getPublicProfilesMap(supabase, senderIds);
+
     const mapped: Message[] = (chronological as unknown as DbMessageRow[]).map((row) => {
       const isDeleted = Boolean(row.deleted_at);
       const attachmentUrl = isDeleted || !row.attachment_path ? null : (signedUrlMap.get(row.attachment_path) || null);
+      const senderPub = senderProfilesMap.get(row.sender_id);
 
       return {
         id: row.id,
         conversationId: row.conversation_id,
         senderId: row.sender_id,
-        senderName: row.profiles?.full_name || 'User',
-        senderAvatar: row.profiles?.avatar_url || null,
+        senderName: row.profiles?.full_name || senderPub?.fullName || 'User',
+        senderAvatar: row.profiles?.avatar_url || senderPub?.avatarUrl || null,
         content: isDeleted ? 'This message was deleted' : row.content,
         messageType: (row.message_type as MessageType) || 'text',
         attachmentPath: isDeleted ? null : row.attachment_path || null,

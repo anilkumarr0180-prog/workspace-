@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { assertSafeTestEnvironment, ALLOWED_LOCAL_HOSTNAMES } from './safety';
 
 export { assertSafeTestEnvironment, ALLOWED_LOCAL_HOSTNAMES };
@@ -7,18 +7,24 @@ export { assertSafeTestEnvironment, ALLOWED_LOCAL_HOSTNAMES };
 // Enforce safety validation immediately upon module import
 const resolvedSupabaseUrl = assertSafeTestEnvironment();
 
-// Use standard local demo keys only for verified local test environments
-const LOCAL_DEMO_SERVICE_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU';
-const LOCAL_DEMO_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0';
+function requireEnvKey(value: string | undefined, message: string): string {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    throw new Error(message);
+  }
+  return trimmed;
+}
 
 export const SUPABASE_URL = resolvedSupabaseUrl;
-export const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || LOCAL_DEMO_SERVICE_KEY;
-export const ANON_KEY =
-  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  LOCAL_DEMO_ANON_KEY;
+export const SERVICE_ROLE_KEY = requireEnvKey(
+  process.env.SUPABASE_SERVICE_ROLE_KEY,
+  '[E2E CONFIGURATION ERROR]: SUPABASE_SERVICE_ROLE_KEY is required for E2E tests but is missing or empty.'
+);
+export const ANON_KEY = requireEnvKey(
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  '[E2E CONFIGURATION ERROR]: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY is required for E2E tests but is missing or empty.'
+);
 
 export const adminClient = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { persistSession: false },
@@ -102,6 +108,22 @@ export async function createTestUser(role: 'client' | 'freelancer', prefix = 'us
   };
 }
 
+function assertWorkspaceLocalEmail(email: string, context: string): string {
+  if (!email || typeof email !== 'string' || !email.trim()) {
+    throw new Error(`[E2E SAFETY GUARD]: ${context} aborted: missing or invalid email address.`);
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const parts = normalizedEmail.split('@');
+  if (parts.length !== 2 || !parts[0] || parts[1] !== 'workspace.local') {
+    throw new Error(
+      `[E2E SAFETY GUARD]: Refusing to delete non-test user "${email}". Exact "@workspace.local" domain required.`
+    );
+  }
+
+  return normalizedEmail;
+}
+
 /**
  * Safely deletes a test user with strict fail-closed safety checks.
  *
@@ -139,22 +161,8 @@ export async function deleteTestUser(
     );
   }
 
-  // 3. Require an existing, valid user email
-  const email = userRecord.user.email;
-  if (!email || typeof email !== 'string' || !email.trim()) {
-    throw new Error(
-      `[E2E SAFETY GUARD]: User deletion aborted: user "${userId}" has no valid email address.`
-    );
-  }
-
-  // 4. Require the exact @workspace.local domain
-  const normalizedEmail = email.trim().toLowerCase();
-  const parts = normalizedEmail.split('@');
-  if (parts.length !== 2 || !parts[0] || parts[1] !== 'workspace.local') {
-    throw new Error(
-      `[E2E SAFETY GUARD]: Refusing to delete non-test user "${email}". Exact "@workspace.local" domain required.`
-    );
-  }
+  // 3. Require an existing, valid user email & 4. Require the exact @workspace.local domain
+  assertWorkspaceLocalEmail(userRecord.user.email, 'User deletion');
 
   // 5. Delete test user only after all safety assertions pass
   const { error: deleteError } = await client.auth.admin.deleteUser(userId.trim());
@@ -166,20 +174,121 @@ export async function deleteTestUser(
 }
 
 /**
+ * Safely deletes a test user unless they are referenced by immutable append-only
+ * `payment_ledger` rows (which enforce ON DELETE RESTRICT + BEFORE DELETE trigger).
+ */
+export async function deleteTestUserIfNoLedger(
+  userId: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  client: any = adminClient
+): Promise<void> {
+  if (!userId || typeof userId !== 'string' || !userId.trim()) return;
+  const trimmedId = userId.trim();
+
+  const { count, error: ledgerErr } = await client
+    .from('payment_ledger')
+    .select('id', { count: 'exact', head: true })
+    .or(`from_user_id.eq.${trimmedId},to_user_id.eq.${trimmedId}`);
+
+  if (!ledgerErr && (count ?? 0) > 0) {
+    return;
+  }
+
+  const { data: userContracts } = await client
+    .from('contracts')
+    .select('id')
+    .or(`client_id.eq.${trimmedId},freelancer_id.eq.${trimmedId}`);
+
+  const contractIds = (userContracts ?? []).map((c: { id: string }) => c.id);
+  if (contractIds.length > 0) {
+    const { count: contractLedgerCount, error: contractLedgerErr } = await client
+      .from('payment_ledger')
+      .select('id', { count: 'exact', head: true })
+      .in('contract_id', contractIds);
+
+    if (!contractLedgerErr && (contractLedgerCount ?? 0) > 0) {
+      return;
+    }
+  }
+
+  await deleteTestUser(trimmedId, client);
+}
+
+/**
+ * Safely locates a test user by exact @workspace.local email and deletes them via deleteTestUser().
+ * No-ops if no matching user exists (e.g., if the test failed before signup submission).
+ */
+export async function deleteTestUserByEmail(
+  email: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  client: any = adminClient
+): Promise<void> {
+  assertSafeTestEnvironment(SUPABASE_URL);
+  const normalizedEmail = assertWorkspaceLocalEmail(email, 'User lookup by email');
+
+  const perPage = 200;
+  let page = 1;
+
+  while (true) {
+    const { data, error } = await client.auth.admin.listUsers({ page, perPage });
+    if (error) {
+      throw new Error(
+        `[E2E SAFETY GUARD]: User lookup by email failed for "${normalizedEmail}": ${error.message}`
+      );
+    }
+
+    const users = data?.users ?? [];
+    const matchedUser = users.find(
+      (user: { id?: string; email?: string | null }) =>
+        typeof user.email === 'string' && user.email.trim().toLowerCase() === normalizedEmail
+    );
+
+    if (matchedUser?.id) {
+      await deleteTestUser(matchedUser.id, client);
+      return;
+    }
+
+    if (users.length < perPage || !data?.nextPage) {
+      return;
+    }
+
+    page += 1;
+  }
+}
+
+/**
+ * Fills a React-controlled input only after hydration/readiness and verifies
+ * the input retains the expected value (preventing WebKit pre-hydration resets).
+ */
+export async function fillControlledInput(
+  page: Page,
+  selector: string,
+  value: string
+): Promise<void> {
+  const input = page.locator(selector);
+  await input.waitFor({ state: 'visible' });
+  await expect(async () => {
+    await input.fill(value);
+    await expect(input).toHaveValue(value);
+  }).toPass({ timeout: 10000 });
+}
+
+/**
  * Performs full UI login via the Workspace login screen
  */
 export async function loginViaUI(page: Page, user: TestUser): Promise<void> {
   await page.context().clearCookies();
-  await page.goto('/login');
-  await page.waitForSelector('#login-email', { state: 'visible' });
+  await page.goto('/login', { waitUntil: 'load' });
 
-  // Step 1: Email
-  await page.fill('#login-email', user.email);
-  await page.click('button:has-text("Continue with Email")');
+  // Step 1: Email (retry inside toPass in case WebKit hydrates mid-fill or before submit handler attaches)
+  await expect(async () => {
+    await fillControlledInput(page, '#login-email', user.email);
+    await page.click('button:has-text("Continue with Email")');
+    await expect(page.locator('#login-password')).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 15000 });
 
   // Step 2: Password
-  await page.waitForSelector('#login-password', { state: 'visible' });
-  await page.fill('#login-password', user.password);
+  await fillControlledInput(page, '#login-password', user.password);
   await page.click('button[type="submit"]:has-text("Log In")');
 
   // Verify navigation to dashboard

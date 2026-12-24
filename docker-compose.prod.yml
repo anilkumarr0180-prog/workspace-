@@ -4,6 +4,9 @@
 # and workspace-mcp (4000) are exposed externally.
 
 services:
+  workspace-web:
+    environment:
+      ENABLE_SIMULATED_PAYMENTS: "false"
   workspace-profiles:
     ports: !reset []
   workspace-jobs:

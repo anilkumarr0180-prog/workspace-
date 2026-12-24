@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { createTestUser, deleteTestUser, loginViaUI, adminClient } from './helpers';
+import { createTestUser, deleteTestUserIfNoLedger, loginViaUI, adminClient } from './helpers';
 
-test.describe('Phase 5: Fixed-Price Milestone Lifecycle & Automated Payout Engine', () => {
+test.describe.serial('Phase 5: Fixed-Price Milestone Lifecycle & Automated Payout Engine', () => {
   let clientUser: Awaited<ReturnType<typeof createTestUser>>;
   let freelancerUser: Awaited<ReturnType<typeof createTestUser>>;
   let contractId: string;
@@ -88,6 +88,7 @@ test.describe('Phase 5: Fixed-Price Milestone Lifecycle & Automated Payout Engin
 
   test.afterAll(async () => {
     if (contractId) {
+      await adminClient.from('payment_attempts').delete().eq('contract_id', contractId);
       await adminClient.from('payment_ledger').delete().eq('contract_id', contractId);
       await adminClient.from('payout_transfers').delete().eq('contract_id', contractId);
       await adminClient.from('contract_milestones').delete().eq('contract_id', contractId);
@@ -98,8 +99,8 @@ test.describe('Phase 5: Fixed-Price Milestone Lifecycle & Automated Payout Engin
       await adminClient.from('jobs').delete().eq('id', jobId);
     }
     await adminClient.from('freelancer_payout_profiles').delete().eq('user_id', freelancerUser.id);
-    if (clientUser?.id) await deleteTestUser(clientUser.id);
-    if (freelancerUser?.id) await deleteTestUser(freelancerUser.id);
+    if (clientUser?.id) await deleteTestUserIfNoLedger(clientUser.id);
+    if (freelancerUser?.id) await deleteTestUserIfNoLedger(freelancerUser.id);
   });
 
   test('5.1 Verify planned milestone and contract details', async ({ page }) => {
@@ -134,8 +135,10 @@ test.describe('Phase 5: Fixed-Price Milestone Lifecycle & Automated Payout Engin
     await expect(fundBtn).toBeVisible({ timeout: 10000 });
     await fundBtn.click();
 
-    // In the Fund Escrow Modal, use the Direct Mock Deposit simulation
-    const mockDepositBtn = page.locator('button:has-text("Deposit via Simulation")');
+    // In the Fund Escrow Modal, use the Direct Test Escrow Deposit simulation
+    const mockDepositBtn = page.getByRole('button', {
+      name: 'Direct Escrow Deposit (Instant)',
+    });
     await expect(mockDepositBtn).toBeVisible({ timeout: 5000 });
     await mockDepositBtn.click();
 
@@ -240,13 +243,16 @@ test.describe('Phase 5: Fixed-Price Milestone Lifecycle & Automated Payout Engin
     await loginViaUI(page, clientUser);
     await page.goto(`/contracts/${contractId}`);
 
-    const approveBtn = page.locator('button:has-text("Approve & Release Payment")').first();
+    const approveBtn = page.getByRole('button', {
+      name: 'Approve & Release Escrow Funds',
+      exact: true,
+    }).first();
     await expect(approveBtn).toBeVisible({ timeout: 10000 });
     await approveBtn.click();
 
     // Verify financial fee breakdown is rendered in modal
-    await expect(page.locator('body')).toContainText(/Payment Disbursement Breakdown/i);
-    await expect(page.locator('body')).toContainText(/Standard Platform Fee \(10%\)/i);
+    await expect(page.locator('body')).toContainText(/Escrow Release Breakdown/i);
+    await expect(page.locator('body')).toContainText(/Platform Freelancer Fee \(10%\)/i);
     await expect(page.locator('body')).toContainText(/\$900\.00/); // Net freelancer payout ($1000 - $100 fee)
 
     // Click "Release Escrow Payout"
